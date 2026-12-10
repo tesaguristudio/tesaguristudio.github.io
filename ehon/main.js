@@ -1,24 +1,29 @@
 import * as THREE from 'three';
-import { ART, SCENES, drawCover, drawPage, drawDesk, TEXT_AREA } from './story.js?v=5';
-import { startHeadTracking } from './headtrack.js?v=5';
+import { ART, SCENES, drawCover, drawPage, drawDesk, TEXT_AREA } from './story.js?v=7';
+import { startHeadTracking } from './headtrack.js?v=7';
 
 // 画面1ピクセル（CSS）が実際に何センチくらいか。スマホ・タブレットのおおよその値。
 const CM_PER_PX = 0.0165;
-// ふだんの目の位置（cm）。画面を机の面とみなして、本の手前・ななめ上からのぞく
-const EYE = new THREE.Vector3(0, -26, 26);
-const OPEN_SEC = 1.5, FLIP_SEC = 1.15, CLOSE_SEC = 1.7;
+// ふだんの目の位置（cm、画面の中心から）。画面を窓にして、その奥の机をななめ上から見おろす
+const EYE = new THREE.Vector3(0, 22, 30);
+const OPEN_SEC = 1.8, FLIP_SEC = 1.5, CLOSE_SEC = 1.8;
 let SPEED = 1;   // 試験用（大きくすると、ゆっくりになる）
+
+// V 折りの角度。のりしろの線は、のど（とじ目）から DELTA の角度で外へ。
+// 板の折り目とのりしろの線の角度が GAMMA。GAMMA が 90° より小さいほど、ひらいたとき後ろへたおれる
+const DEG = Math.PI / 180;
+const DELTA = 80 * DEG, GAMMA = 86 * DEG;
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const easeInOut = (k) => k < .5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
-const easeOutBack = (k) => { const c1 = 1.6, c3 = c1 + 1; return 1 + c3 * (k - 1) ** 3 + c1 * (k - 1) ** 2; };
+const V3 = THREE.Vector3;
 
 const state = {
   mode: null, strength: 1.6, flipX: false, flipY: false,
-  rel: new THREE.Vector3(),      // ふだんの位置からのずれ（なめらかにしたもの）
-  relTarget: new THREE.Vector3(),
+  rel: new V3(),      // ふだんの位置からのずれ（なめらかにしたもの）
+  relTarget: new V3(),
   raw: null, center: null, lastSeen: 0, tracker: null,
 };
 
@@ -28,18 +33,23 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#7a5536');
+scene.background = new THREE.Color('#1f150e');
+scene.fog = new THREE.Fog('#1f150e', 60, 140);
 const camera = new THREE.PerspectiveCamera();
 
-const hemi = new THREE.HemisphereLight('#ffffff', '#b08a60', 1.35);
-const sun = new THREE.DirectionalLight('#fff6e8', 1.9);
-sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.bias = -0.0004;
-sun.shadow.normalBias = 0.02;
-scene.add(hemi, sun, sun.target);
+// 部屋のあかり（やわらかい）と、机のライト（影をつくる）
+const hemi = new THREE.HemisphereLight('#fff2df', '#4a3424', 1.1);
+const lamp = new THREE.SpotLight('#ffe9cc', 3.2, 0, 32 * DEG, .75, 0);
+lamp.castShadow = true;
+lamp.shadow.mapSize.set(2048, 2048);
+lamp.shadow.bias = -0.0003;
+lamp.shadow.normalBias = 0.03;
+lamp.shadow.camera.near = 20; lamp.shadow.camera.far = 140;
+scene.add(hemi, lamp, lamp.target);
 
 // 紙のざらざら
 const paperNoise = (() => {
@@ -59,24 +69,48 @@ function paper(g, w, h, alpha = .22) {
 }
 
 // ---------------- 大きさ ----------------
-let D = {};   // W, H: 画面（cm）。BW, BH: 開いた本。PW: 1ページの幅。T: 本のあつみ
+// 本の中の座標（cm）：x = 右、y = 奥（とじ目にそって）、z = ページから上。ページは z = 0。
+// 机の上では、この本をねかせておく。
+let D = {};
 function computeDims() {
   const W = window.innerWidth * CM_PER_PX, H = window.innerHeight * CM_PER_PX;
-  const BH = H * .66, BW = Math.min(W * .9, BH * 2.2);
-  // 本は少し下におく（上に、立ち上がった絵のための場所をあける）
-  D = { W, H, BW, BH, PW: BW / 2, T: Math.min(.4, BH * .07), BY: -H * .14 };
+  // 画面の大きさにあわせて、本と机の位置を決める（横向きのスマホで、絵本くらいの見え方になるように）
+  const k = Math.min(W / 13.9, H / 6.4 * 1.15);
+  const BW = 16.5 * k, BH = 11.2 * k;
+  D = {
+    W, H, BW, BH, PW: BW / 2,
+    T: .9 * k,              // ページのたば（片がわ）のあつみ
+    BOARD: .22 * k,         // 表紙の板のあつみ
+    OVER: .3 * k,           // 表紙の板が、ページより外に出ている分
+    deskY: -24.5 * k,         // 机の面の高さ（画面の中心から）
+    bookZ: -33 * k,         // 本の中心の奥行き（画面から）
+  };
 }
 
 // ---------------- ページの絵（テクスチャ） ----------------
 const texCache = new Map();
 function pageSize() { return { w: 1024, h: Math.round(1024 * D.BH / D.PW) }; }
+function rowY(r) {
+  const y0 = -D.BH / 2 + D.BH * TEXT_AREA + D.BH * .05, y1 = D.BH / 2 - D.BH * .08;
+  return y0 + r * (y1 - y0);
+}
 function pageTex(i, side) {
   const key = `${i}${side}`;
   if (texCache.has(key)) return texCache.get(key);
   const { w, h } = pageSize();
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d');
-  drawPage(g, w, h, SCENES[i], side, i * 2 + (side === 'L' ? 1 : 2));
+  const sc = SCENES[i];
+  drawPage(g, w, h, sc, side, i * 2 + (side === 'L' ? 1 : 2));
+  // ページに印刷された絵（池など）
+  for (const pr of sc.prints || []) {
+    const art = ART[pr.art](pr.opts || {});
+    const wCm = pr.w * D.BW, hCm = wCm / art.aspect;
+    const bx = pr.x * D.BW / 2, by = rowY(pr.r);
+    const px = w / D.PW;
+    const cx = (side === 'L' ? bx + D.PW : bx) * px, cy = (D.BH / 2 - by) * px;
+    g.save(); g.translate(cx - wCm * px / 2, cy - hCm * px / 2); g.scale(hCm * px / 100, hCm * px / 100); art.draw(g); g.restore();
+  }
   paper(g, w, h);
   const t = tex(c); texCache.set(key, t);
   return t;
@@ -90,18 +124,63 @@ function coverTex() {
 }
 function clearTextures() { for (const t of texCache.values()) t.dispose(); texCache.clear(); }
 
-// ---------------- 切り抜き ----------------
-const PAD = 6;
-function cutoutCanvases(art, targetPx) {
-  const uw = 100 * art.aspect + PAD * 2, uh = 100 + PAD * 2;
-  let scale = targetPx / uh;
-  if (uw * scale > 2048) scale = 2048 / uw;
-  const cw = Math.ceil(uw * scale), ch = Math.ceil(uh * scale);
+// ---------------- 飛び出す板（V 折り） ----------------
+// ページのひらき具合から、板の折り目の向きをもとめる。
+//   lam: 左のページが、平らな状態からどれだけ持ち上がっているか（0〜π）
+//   rho: 右のページが、どれだけ持ち上がっているか（0〜π）
+// のりしろの線 lL, lR と折り目 c のなす角が、どちらも GAMMA になる向きをさがす（紙はのびないので）。
+const sD = Math.sin(DELTA), cD = Math.cos(DELTA), cotG = 1 / Math.tan(GAMMA);
+function foldFrame(lam, rho, gamma = GAMMA) {
+  const lL = new V3(-sD * Math.cos(lam), cD, sD * Math.sin(lam));
+  const lR = new V3(sD * Math.cos(rho), cD, sD * Math.sin(rho));
+  const nL = new V3(Math.sin(lam), 0, Math.cos(lam)), nR = new V3(-Math.sin(rho), 0, Math.cos(rho));
+  let up = nL.clone().add(nR);
+  if (up.lengthSq() < 1e-6) up = nL.clone();
+  up.normalize();
+  const cosPhi = Math.max(-1, Math.min(1, lL.dot(lR)));
+  const sum = lL.clone().add(lR);
+  const a = Math.cos(gamma) / Math.max(1e-6, 1 + cosPhi);
+  const nh = new V3().crossVectors(lL, lR);
+  if (nh.lengthSq() < 1e-8) nh.crossVectors(lR, up);
+  nh.normalize();
+  if (nh.dot(up) < 0) nh.negate();
+  const b = Math.sqrt(Math.max(0, 1 - a * a * sum.lengthSq()));
+  const c = sum.multiplyScalar(a).addScaledVector(nh, b).normalize();
+  const wR = lR.clone().addScaledVector(c, -lR.dot(c)).normalize();
+  const wL = lL.clone().addScaledVector(c, -lL.dot(c)).normalize();
+  return { c, wL, wR };
+}
+
+const PADCM = .12;   // 白いふちの分
+function layerCanvas(ly, Wl, Hl) {
+  const pxc = Math.min(70, 2000 / (Wl + PADCM * 2));
+  const cw = Math.ceil((Wl + PADCM * 2) * pxc), ch = Math.ceil((Hl + PADCM * 2) * pxc);
   const make = () => { const c = document.createElement('canvas'); c.width = cw; c.height = ch; return c; };
-  const src = make(), sg = src.getContext('2d');
-  sg.scale(scale, scale); sg.translate(PAD, PAD); art.draw(sg);
+  const src = make(), g = src.getContext('2d');
+  const ox = PADCM * pxc, base = ch - PADCM * pxc;     // 板の左はし・下はし（のりしろの線）
+  const stripH = ly.strip ? Hl * .12 : 0;
+  const drawArt = (art, cx, bottom, hpx) => {
+    g.save(); g.translate(cx - hpx * art.aspect / 2, bottom - hpx); g.scale(hpx / 100, hpx / 100); art.draw(g); g.restore();
+  };
+  if (ly.sky) drawArt(ART.backdrop({ ...ly.sky, aspect: Wl / Hl }), ox + Wl * pxc / 2, base, Hl * pxc);
+  for (const p of ly.pieces) {
+    const art = ART[p.art](p.opts || {});
+    const cx = ox + (p.x * Wl / 2 + Wl / 2) * pxc;
+    const bottom = base - (stripH * .55 + p.y * Hl) * pxc;
+    drawArt(art, cx, bottom, p.h * (Hl - stripH * .55) * pxc);
+  }
+  if (ly.strip) {
+    // 下のふちの草むら（絵どうしをつなぐ紙の帯）
+    g.fillStyle = ly.strip; g.strokeStyle = '#5b4634'; g.lineWidth = 1.6;
+    g.beginPath(); g.moveTo(ox, base);
+    const n = Math.round(Wl * 1.6), sw = Wl * pxc / n;
+    g.lineTo(ox, base - stripH * pxc * .6);
+    for (let i = 0; i < n; i++) g.quadraticCurveTo(ox + sw * (i + .5), base - stripH * pxc * (1.2 + (i % 2) * .3), ox + sw * (i + 1), base - stripH * pxc * .6);
+    g.lineTo(ox + Wl * pxc, base); g.closePath(); g.fill(); g.stroke();
+  }
+  // 白いふち・紙のざらざら
   const rim = make(), rg = rim.getContext('2d');
-  const b = 3.6 * scale;
+  const b = PADCM * pxc * .8;
   for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2; rg.drawImage(src, Math.cos(a) * b, Math.sin(a) * b); }
   rg.globalCompositeOperation = 'source-in'; rg.fillStyle = '#fffdf6'; rg.fillRect(0, 0, cw, ch);
   const out = make(), og = out.getContext('2d');
@@ -109,71 +188,82 @@ function cutoutCanvases(art, targetPx) {
   og.globalCompositeOperation = 'multiply'; og.globalAlpha = .3;
   og.fillStyle = og.createPattern(paperNoise, 'repeat'); og.fillRect(0, 0, cw, ch);
   og.globalCompositeOperation = 'destination-in'; og.globalAlpha = 1; og.drawImage(rim, 0, 0);
+  // 光る窓
   let glow = null;
-  if (art.glowDraw) {
-    glow = make(); const gg = glow.getContext('2d');
-    gg.fillStyle = '#000'; gg.fillRect(0, 0, cw, ch);
-    gg.scale(scale, scale); gg.translate(PAD, PAD); art.glowDraw(gg);
+  const glowPieces = ly.pieces.filter((p) => ART[p.art](p.opts || {}).glowDraw);
+  if (glowPieces.length) {
+    glow = make(); const gg = glow.getContext('2d'); gg.fillStyle = '#000'; gg.fillRect(0, 0, cw, ch);
+    for (const p of glowPieces) {
+      const art = ART[p.art](p.opts || {}); const hpx = p.h * (Hl - stripH * .55) * pxc;
+      const cx = ox + (p.x * Wl / 2 + Wl / 2) * pxc, bottom = base - (stripH * .55 + p.y * Hl) * pxc;
+      gg.save(); gg.translate(cx - hpx * art.aspect / 2, bottom - hpx); gg.scale(hpx / 100, hpx / 100); art.glowDraw(gg); gg.restore();
+    }
   }
-  return { out, glow, uw, uh };
+  return { out, glow };
 }
 
-function rowY(r) {
-  const y0 = -D.BH / 2 + D.BH * TEXT_AREA + D.BH * .05, y1 = D.BH / 2 - D.BH * .07;
-  return y0 + r * (y1 - y0);
-}
-
-function makeItem(it, i) {
-  const art = ART[it.art](it.opts || {});
-  const hCm = it.w ? (it.w * D.BW) / art.aspect : it.h * D.BH;
-  const pxPerCm = Math.min(window.devicePixelRatio || 1, 2) / CM_PER_PX;
-  const { out, glow, uw, uh } = cutoutCanvases(art, Math.min(1024, hCm * pxPerCm * 1.3));
-  const meshH = hCm * uh / 100, meshW = meshH * uw / uh, padCm = hCm * PAD / 100;
+function makeLayer(ly, k) {
+  const Wl = ly.w * D.BW, Hl = ly.h * D.BH;
+  const { out, glow } = layerCanvas(ly, Wl, Hl);
   const map = tex(out);
-  const mat = new THREE.MeshStandardMaterial({ map, alphaTest: .5, side: THREE.DoubleSide, roughness: .95 });
-  if (art.glow) { mat.emissive.set('#ffffff'); mat.emissiveMap = map; mat.emissiveIntensity = .35; }
-  if (glow) { mat.emissive.set('#ffffff'); mat.emissiveMap = tex(glow); mat.emissiveIntensity = .8; }
-  const geo = new THREE.PlaneGeometry(meshW, meshH);
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.castShadow = it.kind !== 'flat'; mesh.receiveShadow = true;
-  mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: .5 });
-
-  const group = new THREE.Group();
-  const x = it.x * D.BW / 2 * .92, y = rowY(it.r);
-  if (it.kind === 'stand') {
-    geo.translate(0, meshH / 2 - padCm, 0);          // 下のふちをページに
-    group.position.set(x, y, .012 + i * .002);
-  } else if (it.kind === 'flat') {
-    group.position.set(x, y, .008 + i * .001);
-  } else {
-    group.position.set(x, y, (it.z || .3) * D.BH);
+  const mat = new THREE.MeshStandardMaterial({ map, alphaTest: .5, side: THREE.DoubleSide, roughness: .9 });
+  if (glow) { mat.emissive.set('#ffffff'); mat.emissiveMap = tex(glow); mat.emissiveIntensity = .9; }
+  if (ly.sky && /night|forest|end/.test(ly.sky.sky)) { mat.emissive.set('#ffffff'); mat.emissiveMap = map; mat.emissiveIntensity = .12; }
+  // 格子（X: 折り目からの横のきょり、Y: のりしろの線からの高さ）
+  const NX = 12, NY = 6, halfW = Wl / 2 + PADCM, topY = Hl + PADCM;
+  const XY = [], uv = [], idx = [];
+  for (let j = 0; j <= NY; j++) for (let i = -NX; i <= NX; i++) {
+    const X = i / NX * halfW, Y = j / NY * topY;
+    XY.push(X, Y);
+    uv.push((X + halfW) / (halfW * 2), (Y + PADCM) / (Hl + PADCM * 2));
   }
-  group.add(mesh);
-  group.userData = { it, mesh, base: group.position.clone(), e: 0, hop: 0, ph: (i * 1.37) % 6 };
-  mesh.userData.owner = group;
-  return group;
+  const row = NX * 2 + 1;
+  for (let j = 0; j < NY; j++) for (let i = 0; i < row - 1; i++) {
+    const a = j * row + i, b = a + 1, c = a + row, d = c + 1;
+    idx.push(a, b, d, a, d, c);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(XY.length / 2 * 3), 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: .5 });
+  mesh.frustumCulled = false;
+  const G = new V3(0, rowY(ly.r), .02 + k * .015);
+  return { mesh, XY, G, lastKey: '' };
 }
 
-function makeFireflies(n) {
-  const c = document.createElement('canvas'); c.width = c.height = 64;
-  const g = c.getContext('2d'); const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  gr.addColorStop(0, 'rgba(255,255,200,1)'); gr.addColorStop(.25, 'rgba(230,255,140,.8)'); gr.addColorStop(1, 'rgba(200,255,120,0)');
-  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
-  const map = tex(c);
-  return Array.from({ length: n }, () => {
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-    s.userData = { x: (Math.random() - .5) * D.BW * .85, y: rowY(.2 + Math.random() * .8), z: D.BH * (.08 + Math.random() * .4), ph: Math.random() * 6 };
-    s.scale.setScalar(D.BH * .05);
-    return s;
-  });
+function poseLayer(L, f) {
+  const pos = L.mesh.geometry.attributes.position;
+  const p = new V3();
+  for (let n = 0; n < pos.count; n++) {
+    const X = L.XY[n * 2], Y = L.XY[n * 2 + 1], ax = Math.abs(X);
+    p.copy(L.G).addScaledVector(f.c, Y + ax * cotG).addScaledVector(X >= 0 ? f.wR : f.wL, ax);
+    pos.setXYZ(n, p.x, p.y, p.z);
+  }
+  pos.needsUpdate = true;
+  L.mesh.geometry.computeVertexNormals();
+  L.mesh.geometry.computeBoundingSphere();
 }
 
-// ---------------- 本 ----------------
-let book = null;
-let pops = null;            // いまページに立っている切り抜き
-let leavingPops = null;     // ページをめくるときに倒れていく切り抜き
-let pageIndex = -1;         // -1 = とじている
-let anim = null;
+// 見開き1つ分の飛び出す板
+function buildSpread(i) {
+  const g = new THREE.Group();
+  const layers = SCENES[i].layers.map((ly, k) => { const L = makeLayer(ly, SCENES[i].layers.length - k); g.add(L.mesh); return L; });
+  book.bookG.add(g);
+  const sp = { g, layers, i, lam: -1, rho: -1, wob: 0 };
+  poseSpread(sp, 0, 0);
+  return sp;
+}
+function poseSpread(sp, lam, rho, wob = 0) {
+  if (!sp || (Math.abs(sp.lam - lam) < 1e-5 && Math.abs(sp.rho - rho) < 1e-5 && Math.abs(sp.wob - wob) < 1e-5)) return;
+  sp.lam = lam; sp.rho = rho; sp.wob = wob;
+  const f = foldFrame(lam, rho, GAMMA + wob);
+  for (const L of sp.layers) poseLayer(L, f);
+  sp.g.visible = !(lam > Math.PI - .02 || rho > Math.PI - .02);   // とじきったら見えない
+}
+function dropSpread(sp) { if (!sp) return; book.bookG.remove(sp.g); disposeTree(sp.g); }
 
 function disposeTree(o) {
   const shared = new Set(texCache.values());
@@ -185,114 +275,127 @@ function disposeTree(o) {
   });
 }
 
-function leafGeometry(back) {
-  const geo = new THREE.PlaneGeometry(D.PW, D.BH, 24, 1);
-  geo.translate(D.PW / 2, 0, 0);
-  if (back) {
-    const uv = geo.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
-    const idx = geo.index.array;
-    for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }
-  }
-  geo.userData.x0 = Float32Array.from({ length: geo.attributes.position.count }, (_, i) => geo.attributes.position.getX(i));
-  return geo;
+// ---------------- 本と机 ----------------
+let book = null;
+let spread = null;          // いまの見開き
+let other = null;           // めくっているあいだの、もう一方の見開き
+let pageIndex = -1;         // -1 = とじている
+let anim = null;
+let wobbleStart = -1;
+
+function pageEdgeTexture() {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 256;
+  const g = c.getContext('2d'); g.fillStyle = '#f6ecd6'; g.fillRect(0, 0, 64, 256);
+  for (let y = 0; y < 256; y += 3) { g.fillStyle = `rgba(120,95,60,${.08 + Math.random() * .1})`; g.fillRect(0, y, 64, 1); }
+  return tex(c);
 }
 
 function buildBook() {
   if (book) { scene.remove(book.root); disposeTree(book.root); }
   clearTextures();
   computeDims();
-  const { W, H, BW, BH, PW, T } = D;
+  const { W, H, BW, BH, PW, T, BOARD, OVER } = D;
   const root = new THREE.Group();
 
-  // 机
+  // 机（画面の奥に、水平に広がる）
   const dc = document.createElement('canvas'); dc.width = 1024; dc.height = 1024; drawDesk(dc.getContext('2d'), 1024, 1024);
-  const dt = tex(dc); dt.wrapS = dt.wrapT = THREE.RepeatWrapping; dt.repeat.set(W * 2.5 / 18, H * 2.5 / 18);
-  const desk = new THREE.Mesh(new THREE.PlaneGeometry(W * 2.5, H * 2.5), new THREE.MeshStandardMaterial({ map: dt, roughness: .8 }));
-  desk.position.z = -T - .1; desk.receiveShadow = true;
+  const dt = tex(dc); dt.wrapS = dt.wrapT = THREE.RepeatWrapping; dt.repeat.set(5, 5);
+  const desk = new THREE.Mesh(new THREE.PlaneGeometry(220, 220), new THREE.MeshStandardMaterial({ map: dt, roughness: .75 }));
+  desk.rotation.x = -Math.PI / 2;
+  desk.position.set(0, D.deskY - T - BOARD, D.bookZ - 40);
+  desk.receiveShadow = true;
   root.add(desk);
 
-  const bookG = new THREE.Group(); bookG.position.y = D.BY; root.add(bookG);
-  const boardMat = new THREE.MeshStandardMaterial({ color: '#cf5f63', roughness: .7 });
-  const edgeMat = new THREE.MeshStandardMaterial({ color: '#fbf1dc', roughness: 1 });
+  // 本（本の中の座標で作って、机の上にねかせる）
+  const place = new THREE.Group();
+  place.rotation.x = -Math.PI / 2;
+  place.position.set(0, D.deskY, D.bookZ);
+  root.add(place);
+  const bookG = new THREE.Group(); place.add(bookG);
+
+  const boardMat = new THREE.MeshStandardMaterial({ color: '#c9585c', roughness: .6 });
+  const edgeTex = pageEdgeTexture();
+  const edgeMat = new THREE.MeshStandardMaterial({ map: edgeTex, roughness: 1 });
   const side = (sx) => {
     const g = new THREE.Group();
-    const board = new THREE.Mesh(new THREE.BoxGeometry(PW + .12, BH + .24, .08), boardMat);
-    board.position.set(sx * (PW / 2 + .06), 0, -T - .04); board.castShadow = true; board.receiveShadow = true;
-    const block = new THREE.Mesh(new THREE.BoxGeometry(PW, BH, T), edgeMat);
+    const board = new THREE.Mesh(new THREE.BoxGeometry(PW + OVER, BH + OVER * 2, BOARD), boardMat);
+    board.position.set(sx * (PW + OVER) / 2, 0, -T - BOARD / 2); board.castShadow = true; board.receiveShadow = true;
+    const block = new THREE.Mesh(new THREE.BoxGeometry(PW - .05, BH - .05, T), edgeMat);
     block.position.set(sx * PW / 2, 0, -T / 2); block.castShadow = true; block.receiveShadow = true;
-    const pg = new THREE.Mesh(new THREE.PlaneGeometry(PW, BH), new THREE.MeshStandardMaterial({ roughness: 1 }));
-    pg.position.set(sx * PW / 2, 0, .001); pg.receiveShadow = true;
+    const pg = new THREE.Mesh(new THREE.PlaneGeometry(PW, BH), new THREE.MeshStandardMaterial({ roughness: .95 }));
+    pg.position.set(sx * PW / 2, 0, .002); pg.receiveShadow = true;
     g.add(board, block, pg);
     return { g, page: pg };
   };
   const L = side(-1), R = side(1);
   bookG.add(L.g, R.g);
+  // 背（とじ目の下の布）
+  const spine = new THREE.Mesh(new THREE.CylinderGeometry(T * .9, T * .9, BH + OVER * 2, 16, 1, false, Math.PI / 2, Math.PI),
+    new THREE.MeshStandardMaterial({ color: '#a8454a', roughness: .7 }));
+  spine.rotation.z = 0; spine.position.set(0, 0, -T - BOARD); spine.scale.set(1, 1, .4);
+  bookG.add(spine);
 
-  // めくれる紙（表紙にもなる）
-  const leaf = new THREE.Group(); leaf.position.z = .004;
-  const front = new THREE.Mesh(leafGeometry(false), new THREE.MeshStandardMaterial({ roughness: 1 }));
-  const back = new THREE.Mesh(leafGeometry(true), new THREE.MeshStandardMaterial({ roughness: 1 }));
-  for (const m of [front, back]) { m.castShadow = true; m.receiveShadow = true; leaf.add(m); }
+  // めくれる紙（表紙にもなる）。飛び出す絵本のページはあつ紙なので、ほとんどたわまない
+  const leaf = new THREE.Group(); leaf.position.z = .006;
+  const mkLeaf = (back) => {
+    const geo = new THREE.PlaneGeometry(PW, BH, 12, 1); geo.translate(PW / 2, 0, 0);
+    if (back) {
+      const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
+      const ix = geo.index.array; for (let i = 0; i < ix.length; i += 3) { const t = ix[i + 1]; ix[i + 1] = ix[i + 2]; ix[i + 2] = t; }
+      geo.translate(0, 0, -.004);
+    }
+    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ roughness: .95 }));
+    m.castShadow = true; m.receiveShadow = true;
+    return m;
+  };
+  const front = mkLeaf(false), back = mkLeaf(true);
+  leaf.add(front, back);
+  // 表紙のときの板のあつみ
+  const coverBoard = new THREE.Mesh(new THREE.BoxGeometry(PW + OVER, BH + OVER * 2, BOARD), boardMat);
+  coverBoard.position.set((PW + OVER) / 2, 0, BOARD / 2 + .004); coverBoard.castShadow = true;
+  leaf.add(coverBoard);
   bookG.add(leaf);
 
   scene.add(root);
-  book = { root, bookG, L, R, leaf, front, back };
+  book = { root, place, bookG, L, R, leaf, front, back, coverBoard };
 
-  const ext = Math.max(BW, BH) * 1.2;
-  Object.assign(sun.shadow.camera, { left: -ext, right: ext, top: ext, bottom: -ext, near: .1, far: BH * 12 });
-  sun.shadow.camera.updateProjectionMatrix();
-  sun.position.set(BW * .25, D.BY - BH * .9, BH * 3);
-  sun.target.position.set(0, D.BY, 0);
+  // 机のライト：左うしろの上から
+  lamp.position.set(-BW * 1.1, D.deskY + BW * 2.6, D.bookZ - BW * 1.2);
+  lamp.target.position.set(0, D.deskY, D.bookZ);
+  lamp.angle = 30 * DEG;
 }
 
 function setPage(mesh, t) { mesh.material.map = t; mesh.material.needsUpdate = true; }
-
-// めくれる紙の角度（0 = 右に寝ている、π = 左に寝ている）。めくれるあいだは少したわむ
-function setLeaf(theta) {
+function setLeaf(theta, asCover) {
   book.leaf.rotation.y = -theta;
-  const bend = Math.sin(theta) * D.PW * .18;
-  for (const m of [book.front, book.back]) {
-    const pos = m.geometry.attributes.position, x0 = m.geometry.userData.x0;
-    const off = m === book.front ? .0008 : -.0008;
-    for (let i = 0; i < pos.count; i++) { const u = x0[i] / D.PW; pos.setZ(i, -bend * u * u + off); }
-    pos.needsUpdate = true; m.geometry.computeVertexNormals();
-  }
+  book.coverBoard.visible = !!asCover;
+  if (asCover) {
+    // 表紙は板なので、表の絵は板の上の面にのせる
+    book.front.position.z = D.BOARD + .008;
+  } else book.front.position.z = 0;
 }
-
-// 左がわ（左のページ・板）を、背から外へむけて広げる（0〜1）
+// 左がわ（左のページ・板）を、背から外へ広げる（0〜1）
 function setLeftOpen(k) {
   const g = book.L.g;
   g.visible = k > .001;
   g.scale.x = Math.max(k, .001);
 }
 
-function buildPops(i) {
-  const g = new THREE.Group();
-  const sc = SCENES[i];
-  const items = sc.items.map((it, k) => { const m = makeItem(it, k); g.add(m); return m; });
-  const flies = sc.fireflies ? makeFireflies(sc.fireflies) : [];
-  flies.forEach((f) => g.add(f));
-  book.bookG.add(g);
-  return { g, items, flies, e: 0 };
-}
-function dropPops(p) { if (!p) return; book.bookG.remove(p.g); disposeTree(p.g); }
-
 // ---------------- 開く・めくる・とじる ----------------
 function showClosed() {
-  dropPops(pops); dropPops(leavingPops); pops = leavingPops = null;
+  dropSpread(spread); dropSpread(other); spread = other = null;
   pageIndex = -1;
   book.bookG.position.x = -D.PW / 2;
   setLeftOpen(0);
   setPage(book.R.page, pageTex(0, 'R'));
   setPage(book.front, coverTex());
   setPage(book.back, pageTex(0, 'L'));
-  book.leaf.visible = true; setLeaf(0);
+  book.leaf.visible = true; setLeaf(0, true);
   updateNav();
 }
 function showOpen(i) {
-  dropPops(pops); dropPops(leavingPops); leavingPops = null;
-  pops = buildPops(i);
+  dropSpread(spread); dropSpread(other); other = null;
+  spread = buildSpread(i);
   finishOpen(i);
 }
 
@@ -300,67 +403,66 @@ function start(type) {
   if (anim) return;
   const t0 = clock.elapsedTime;
   if (type === 'open') {
-    pops = buildPops(0);
+    spread = buildSpread(0);
     anim = { type, t0, dur: OPEN_SEC * SPEED };
   } else if (type === 'close') {
     setPage(book.front, coverTex());
     setPage(book.back, pageTex(pageIndex, 'L'));
-    book.leaf.visible = true; setLeaf(Math.PI);
-    leavingPops = pops; pops = null;
+    book.leaf.visible = true; setLeaf(Math.PI, true);
     anim = { type, t0, dur: CLOSE_SEC * SPEED };
   } else if (type === 'next') {
     const i = pageIndex, j = i + 1;
     setPage(book.front, pageTex(i, 'R'));
     setPage(book.back, pageTex(j, 'L'));
     setPage(book.R.page, pageTex(j, 'R'));
-    book.leaf.visible = true; setLeaf(0);
-    leavingPops = pops; pops = null;
+    book.leaf.visible = true; setLeaf(0, false);
+    other = buildSpread(j); poseSpread(other, Math.PI, 0);
     anim = { type, t0, dur: FLIP_SEC * SPEED, to: j };
   } else if (type === 'prev') {
     const i = pageIndex, j = i - 1;
     setPage(book.back, pageTex(i, 'L'));
     setPage(book.front, pageTex(j, 'R'));
     setPage(book.L.page, pageTex(j, 'L'));
-    book.leaf.visible = true; setLeaf(Math.PI);
-    leavingPops = pops; pops = null;
+    book.leaf.visible = true; setLeaf(Math.PI, false);
+    other = buildSpread(j); poseSpread(other, 0, Math.PI);
     anim = { type, t0, dur: FLIP_SEC * SPEED, to: j };
   }
   $('hint').style.opacity = 0;
 }
 
+// めくる紙の角度 theta（0 = 右に寝ている、π = 左に寝ている）にあわせて、見開きをたたむ・ひらく。
+// 本物の飛び出す絵本と同じで、板はページについているので、ページの角度だけで形がきまる。
 function stepAnim(t) {
   if (!anim) return;
   const p = clamp01((t - anim.t0) / anim.dur), q = easeInOut(p);
-  const rise = (k) => (k <= 0 ? 0 : easeOutBack(clamp01(k)));
   if (anim.type === 'open') {
-    setLeaf(q * Math.PI);
+    const th = q * Math.PI;
+    setLeaf(th, true);
     book.bookG.position.x = -D.PW / 2 * (1 - q);
     setLeftOpen(clamp01((q - .5) * 2));
-    pops.e = rise((p - .45) / .55);
+    poseSpread(spread, Math.PI - th, 0);        // 表紙のうらが左のページ
   } else if (anim.type === 'close') {
-    // さきに切り抜きを倒してから、表紙をとじる
-    if (leavingPops) {
-      leavingPops.e = 1 - easeInOut(clamp01(p / .28));
-      if (p >= .3) { dropPops(leavingPops); leavingPops = null; }
-    }
-    const q2 = easeInOut(clamp01((p - .3) / .7));
-    setLeaf((1 - q2) * Math.PI);
-    book.bookG.position.x = -D.PW / 2 * q2;
-    setLeftOpen(clamp01((.5 - q2) * 2));
-  } else {
-    const fwd = anim.type === 'next';
-    setLeaf((fwd ? q : 1 - q) * Math.PI);
-    if (leavingPops) {
-      leavingPops.e = 1 - easeInOut(clamp01(p / .38));
-      if (p >= .42) { dropPops(leavingPops); leavingPops = null; }
-    }
-    if (p >= .45 && !pops) pops = buildPops(anim.to);
-    if (pops) pops.e = rise((p - .52) / .48);
+    const th = (1 - q) * Math.PI;
+    setLeaf(th, true);
+    book.bookG.position.x = -D.PW / 2 * q;
+    setLeftOpen(clamp01((.5 - q) * 2));
+    poseSpread(spread, Math.PI - th, 0);
+  } else if (anim.type === 'next') {
+    const th = q * Math.PI;
+    setLeaf(th, false);
+    poseSpread(spread, 0, th);                  // いまの見開き：右のページがめくれてとじていく
+    poseSpread(other, Math.PI - th, 0);         // つぎの見開き：めくれたページが左になってひらいていく
+  } else if (anim.type === 'prev') {
+    const th = (1 - q) * Math.PI;
+    setLeaf(th, false);
+    poseSpread(spread, Math.PI - th, 0);
+    poseSpread(other, 0, th);
   }
   if (p >= 1) {
     const a = anim; anim = null;
     if (a.type === 'close') showClosed();
-    else finishOpen(a.type === 'open' ? 0 : a.to);
+    else if (a.type === 'open') finishOpen(0);
+    else { dropSpread(spread); spread = other; other = null; finishOpen(a.to); }
   }
 }
 function finishOpen(i) {
@@ -370,7 +472,8 @@ function finishOpen(i) {
   setPage(book.L.page, pageTex(i, 'L'));
   setPage(book.R.page, pageTex(i, 'R'));
   book.leaf.visible = false;
-  if (pops) pops.e = 1;
+  poseSpread(spread, 0, 0);
+  wobbleStart = clock.elapsedTime;
   updateNav();
   // つぎのページの絵を先に用意しておく
   setTimeout(() => { if (SCENES[i + 1]) { pageTex(i + 1, 'L'); pageTex(i + 1, 'R'); } }, 50);
@@ -400,7 +503,7 @@ window.addEventListener('keydown', (e) => { if (e.key === 'ArrowRight') goNext()
 function updateCamera() {
   const { W, H } = D;
   const ex = EYE.x + state.rel.x, ey = EYE.y + state.rel.y, ez = Math.max(EYE.z + state.rel.z, 8);
-  const near = .5, far = 1000, k = near / ez;
+  const near = .5, far = 400, k = near / ez;
   camera.position.set(ex, ey, ez);
   camera.rotation.set(0, 0, 0);
   camera.updateMatrixWorld();
@@ -410,52 +513,6 @@ function updateCamera() {
 
 // ---------------- 動き ----------------
 const clock = new THREE.Clock();
-function updatePops(p, t, dt) {
-  if (!p) return;
-  const { BW, BH } = D;
-  for (const g of p.items) {
-    const u = g.userData, it = u.it, m = u.mesh;
-    let up = 0;
-    if (u.hop > 0) { u.hop = Math.max(0, u.hop - dt * 1.8); up += Math.sin((1 - u.hop) * Math.PI) * BH * .1; }
-    g.position.copy(u.base);
-    m.position.set(0, 0, 0); m.rotation.set(0, 0, 0);
-    let s = 1;
-    switch (it.anim) {
-      case 'sway': m.rotation.z = Math.sin(t * 1.1 + u.ph) * .03; break;
-      case 'bob': up += Math.sin(t * 2 + u.ph) * BH * .012; break;
-      case 'walk': up += Math.abs(Math.sin(t * 5)) * BH * .015; m.position.x = Math.sin(t * .5) * BW * .04; break;
-      case 'twinkle': s = 1 + Math.sin(t * 3) * .08; m.rotation.z = Math.sin(t) * .12; break;
-      case 'fall': {
-        const k = (t * .22 + u.ph) % 1;
-        g.position.x += (k - .5) * BW * .8; g.position.z -= k * BH * .3; m.rotation.z = -.2;
-        s = k < .75 ? 1 : 1 - (k - .75) * 4;
-        break;
-      }
-      case 'rise': {
-        const k = (t * .12) % 1;
-        g.position.z += k * BH * .28; s = 1 - k * .5; m.rotation.z = Math.sin(t * 2) * .1;
-        break;
-      }
-    }
-    m.position.y += up;
-    const e = p.e;
-    if (it.kind === 'stand') {
-      g.rotation.x = Math.max(0, e) * Math.PI / 2;       // 0 = ページに寝ている、1 = 立っている
-      g.scale.set(s, s * (.55 + .45 * clamp01(e)), s);
-    } else if (it.kind === 'float') {
-      g.rotation.x = Math.PI / 2;
-      g.scale.setScalar(s * Math.max(clamp01(e), .0001));
-    } else {
-      g.scale.setScalar(Math.max(clamp01(e), .0001));
-    }
-  }
-  for (const f of p.flies) {
-    const u = f.userData;
-    f.position.set(u.x + Math.sin(t * .6 + u.ph) * BW * .04, u.y + Math.cos(t * .5 + u.ph) * BH * .04, u.z + Math.sin(t * .9 + u.ph * 2) * BH * .05);
-    f.material.opacity = clamp01(p.e) * (.55 + .45 * Math.sin(t * 3 + u.ph * 3));
-  }
-}
-
 function animate() {
   const dt = Math.min(clock.getDelta(), .1);
   const t = clock.elapsedTime;
@@ -463,32 +520,29 @@ function animate() {
   state.rel.lerp(state.relTarget, 1 - Math.exp(-dt * 18));
   updateCamera();
   stepAnim(t);
-  updatePops(pops, t, dt);
-  updatePops(leavingPops, t, dt);
+  // ひらききったところで、紙のしなりで少しゆれてから止まる
+  if (!anim && spread && wobbleStart >= 0) {
+    const s = t - wobbleStart;
+    if (s > 1.2) { poseSpread(spread, 0, 0, 0); wobbleStart = -1; }
+    else poseSpread(spread, 0, 0, Math.sin(s * 15) * Math.exp(-s * 4.5) * 5 * DEG);
+  }
   renderer.render(scene, camera);
   requestAnimationFrame(animate);
 }
 
 // ---------------- タップ・スワイプ ----------------
-const raycaster = new THREE.Raycaster();
 let down = null;
 canvas.addEventListener('pointerdown', (ev) => { down = { x: ev.clientX, y: ev.clientY, t: performance.now() }; });
 canvas.addEventListener('pointerup', (ev) => {
   if (!down) return;
   const dx = ev.clientX - down.x, dy = ev.clientY - down.y, dtm = performance.now() - down.t;
-  const d0 = down; down = null;
+  down = null;
   if (state.mode === 'camera' && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && dtm < 600) {
     if (dx < 0) goNext(); else goPrev();
     return;
   }
   if (Math.hypot(dx, dy) > 10 || !state.mode) return;
-  if (pageIndex < 0) { goNext(); return; }       // とじているときは、さわると開く
-  if (!pops) return;
-  const ndc = new THREE.Vector2(d0.x / innerWidth * 2 - 1, -(d0.y / innerHeight) * 2 + 1);
-  raycaster.setFromCamera(ndc, camera);
-  const targets = pops.items.filter((g) => g.userData.it.tap).map((g) => g.userData.mesh);
-  const hit = raycaster.intersectObjects(targets, false)[0];
-  if (hit) { const u = hit.object.userData.owner.userData; if (u.hop === 0) u.hop = 1; }
+  if (pageIndex < 0) goNext();       // とじているときは、さわると開く
 });
 
 // ---------------- 指でなぞるモード ----------------
@@ -647,8 +701,8 @@ function rebuild() {
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   const keep = anim ? (anim.type === 'close' ? -1 : anim.type === 'open' ? 0 : anim.to) : pageIndex;
   anim = null;
-  if (book) { dropPops(pops); dropPops(leavingPops); }
-  pops = leavingPops = null;
+  if (book) { dropSpread(spread); dropSpread(other); }
+  spread = other = null;
   buildBook();
   if (keep < 0) showClosed(); else showOpen(keep);
   checkOrientation();

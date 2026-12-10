@@ -1,18 +1,7 @@
 // 絵本の中身：切り抜きの絵（ART）、表紙とページの絵、場面（SCENES）。
 // お話を差しかえるときは、SCENES を書きかえる。
 //
-// 本は机の上に開いて置いてある。画面が机の面で、ページは画面のすぐ下にある。
-// 場面の部品（items）の書き方
-//   kind: 'stand' … ページから起き上がる切り抜き（下のふちがページにつく）
-//         'float' … 宙に浮かぶもの（流れ星・ほしなど）
-//         'flat'  … ページにはりついた絵（池など）
-//   art:  ART の名前。opts はその絵への指定
-//   x:    左右の位置（-1 = 本の左はし、1 = 右はし）
-//   r:    前後の位置（0 = 文章のすぐ上の手前、1 = ページのいちばん奥）
-//   h:    高さ（本の高さに対する割合）。w を書くと幅（本の幅に対する割合）で決める
-//   z:    float の、ページからの高さ（本の高さに対する割合）
-//   anim: 'sway' | 'bob' | 'walk' | 'fall' | 'rise' | 'twinkle'
-//   tap:  true にすると、タップでぴょんと跳ねる
+// 本は机の上に開いて置いてある。場面の作り方は、下の「場面」のところに書いてある。
 
 const OUT = '#5b4634';
 const CAT_W = '#fffaf2', CAT_O = '#f4a259', CAT_K = '#4a3b33';
@@ -376,19 +365,28 @@ export function drawPage(g, w, h, sc, side, pageNo) {
     g.beginPath(); g.arc(x, y, h * (.004 + r() * .006), 0, 7); g.fill();
   }
   // 文章
-  const fs = h * .062, margin = w * .1;
-  g.font = `${fs}px ${FONT}`; g.fillStyle = '#3b2f2a'; g.textBaseline = 'top';
-  const lines = wrapJa(g, sc.text, w - margin * 2);
-  const half = lines.length >= 2 ? Math.ceil(lines.length / 2) : lines.length;
+  const margin = w * .1;
+  // 行が多いときは少し小さい字にして、テキスト欄（と「おしまい」）に収める
+  let fs = h * .062, lines, half;
+  for (;;) {
+    g.font = `${fs}px ${FONT}`;
+    lines = wrapJa(g, sc.text, w - margin * 2);
+    half = lines.length >= 2 ? Math.ceil(lines.length / 2) : lines.length;
+    const rows = half + (sc.sub && lines.length - half >= half ? 1 : 0);
+    if (rows <= 2 || fs < h * .045 || (rows <= 3 && fs < h * .054)) break;
+    fs *= .94;
+  }
+  const lh = fs * 1.55, top = textTop + h * .05;
+  g.fillStyle = '#3b2f2a'; g.textBaseline = 'top';
   const mine = side === 'L' ? lines.slice(0, half) : lines.slice(half);
-  mine.forEach((t, k) => { g.textAlign = 'left'; g.fillText(t, margin, textTop + h * .055 + k * fs * 1.6); });
+  mine.forEach((t, k) => { g.textAlign = 'left'; g.fillText(t, margin, top + k * lh); });
   if (side === 'R' && sc.sub) {
-    g.font = `bold ${fs * 1.15}px ${FONT}`; g.textAlign = 'right'; g.fillStyle = '#c55a62';
-    g.fillText(sc.sub, w - margin, h - fs * 2.2);
+    g.font = `bold ${fs * 1.1}px ${FONT}`; g.textAlign = 'right'; g.fillStyle = '#c55a62';
+    g.fillText(sc.sub, w - margin, Math.min(top + mine.length * lh + fs * .15, h - fs * 1.9));
   }
   // ページ番号
-  g.font = `${fs * .6}px ${FONT}`; g.fillStyle = '#a8977f'; g.textAlign = side === 'L' ? 'left' : 'right';
-  g.fillText(String(pageNo), side === 'L' ? w * .05 : w * .95, h - fs * 1.1);
+  g.font = `${h * .036}px ${FONT}`; g.fillStyle = '#a8977f'; g.textAlign = side === 'L' ? 'left' : 'right';
+  g.fillText(String(pageNo), side === 'L' ? w * .05 : w * .95, h - h * .06);
   // 紙のざらざら・とじ目のかげ
   const sh = g.createLinearGradient(side === 'L' ? w : 0, 0, side === 'L' ? w * .88 : w * .12, 0);
   sh.addColorStop(0, 'rgba(70,45,25,.28)'); sh.addColorStop(1, 'rgba(70,45,25,0)');
@@ -415,90 +413,86 @@ export function drawDesk(g, w, h) {
 }
 
 // ---------------- 場面 ----------------
+// 本物の飛び出す絵本と同じく、場面は「V 折り」の板を手前から奥へ何枚かならべて作る。
+// 板はどれも、まん中の折り目が本のとじ目（のど）にあり、左右のはしが左右のページにのりづけされている。
+// 本をひらくと、ページの角度にあわせて板が立ち上がり、とじると平らにたたまれる。
+//
+// 板（layers）の書き方
+//   r:   のど（とじ目）の上での位置（0 = 文章のすぐ上の手前、1 = ページのいちばん奥）
+//   w:   板の幅（開いた本の幅に対する割合）。h: 板の高さ（本の高さに対する割合）
+//   strip: 板の下のふち（のりしろの帯）の色。null なら帯なし
+//   sky:   いちばん奥の空の板にするときの指定（sky / sun / moon / hills）
+//   pieces: 板にのせる絵。x = 左右（-1〜1、0 が折り目）、h = 高さ（板の高さに対する割合）、
+//           y = 下からの位置（板の高さに対する割合）。折り目にかかる絵は、折り目で山折りになる
+// prints: ページに印刷する絵（池など）。x, r は上と同じ、w は幅（本の幅に対する割合）
+
 const NIGHT_TREE = { color: '#4f8a6e', light: 'rgba(255,255,255,.12)', trunk: '#6e4e3e' };
 const NIGHT_PINE = { color: '#2f6656', light: 'rgba(255,255,255,.12)', trunk: '#6e4e3e' };
 const DARK_PINE = { color: '#285a4c', light: 'rgba(255,255,255,.1)', trunk: '#5e4335' };
-const BACK = (o) => ({ kind: 'stand', art: 'backdrop', opts: { aspect: 6, ...o }, x: 0, r: 1, w: .96 });
+const P = (art, x, h, opts, y = 0) => ({ art, x, h, opts, y });
+const SKY = (o, pieces = []) => ({ r: 1, w: .9, h: .33, strip: null, sky: o, pieces });
 
 export const SCENES = [
   {
     ground: ['#a9d48a', '#cde8b0'],
     text: 'もりの はずれの ちいさな いえに、こねこの ミケが すんで いました。',
-    items: [
-      BACK({ sky: 'evening', sun: true, hills: '#9cc785' }),
-      { kind: 'stand', art: 'pine', x: -.86, r: .62, h: .42, anim: 'sway' },
-      { kind: 'stand', art: 'tree', x: -.52, r: .8, h: .44, anim: 'sway' },
-      { kind: 'stand', art: 'house', x: .3, r: .66, h: .42 },
-      { kind: 'stand', art: 'tree', opts: { fruit: '#ff8f8f' }, x: .82, r: .4, h: .36, anim: 'sway' },
-      { kind: 'stand', art: 'catSit', x: -.12, r: .3, h: .26, tap: true },
-      { kind: 'stand', art: 'mushroom', x: -.42, r: .1, h: .1, tap: true },
-      { kind: 'float', art: 'cloud', x: -.3, r: .8, z: .3, h: .12, anim: 'bob' },
+    layers: [
+      SKY({ sky: 'evening', sun: true, hills: '#9cc785' }, [P('cloud', -.55, .2, {}, .62)]),
+      { r: .7, w: .82, h: .33, strip: '#7cc576', pieces: [P('pine', -.86, .95), P('tree', -.52, 1), P('house', .42, .9)] },
+      { r: .38, w: .72, h: .22, strip: '#7cc576', pieces: [P('tree', .8, 1, { fruit: '#ff8f8f' }), P('mushroom', -.5, .35)] },
+      { r: .08, w: .5, h: .17, strip: '#93d27f', pieces: [P('catSit', -.35, 1)] },
     ],
   },
   {
     ground: ['#4f7466', '#6f927e'],
     text: 'ある よる、そらを みあげて いると、ほしが ひとつ すーっと おちて いきました。',
-    items: [
-      BACK({ sky: 'night', moon: true, hills: '#4a628a' }),
-      { kind: 'stand', art: 'pine', opts: NIGHT_PINE, x: -.86, r: .6, h: .45, anim: 'sway' },
-      { kind: 'stand', art: 'house', opts: { lit: true, wall: '#e8dcc3', roof: '#b85d68' }, x: .42, r: .68, h: .42 },
-      { kind: 'stand', art: 'tree', opts: NIGHT_TREE, x: .86, r: .3, h: .36, anim: 'sway' },
-      { kind: 'stand', art: 'catBack', x: -.15, r: .3, h: .26, tap: true },
-      { kind: 'float', art: 'shootingStar', x: 0, r: .85, z: .62, h: .09, anim: 'fall' },
+    layers: [
+      SKY({ sky: 'night', moon: true, hills: '#4a628a' }, [P('shootingStar', .3, .17, {}, .66)]),
+      { r: .7, w: .82, h: .33, strip: '#4f8a62', pieces: [P('pine', -.84, 1, NIGHT_PINE), P('house', .45, .92, { lit: true, wall: '#e8dcc3', roof: '#b85d68' })] },
+      { r: .38, w: .72, h: .22, strip: '#4f8a62', pieces: [P('tree', .82, 1, NIGHT_TREE)] },
+      { r: .08, w: .5, h: .17, strip: '#5d9a6c', pieces: [P('catBack', -.3, 1)] },
     ],
   },
   {
-    ground: ['#36594a', '#557a63'], fireflies: 12,
+    ground: ['#36594a', '#557a63'],
     text: '「どこに おちたのかな？」 ミケは ほしを さがしに、よるの もりへ でかけます。',
-    items: [
-      BACK({ sky: 'forest', moon: true, hills: '#2f4f5e' }),
-      ...[[-.9, .92, .48], [-.55, .97, .52], [-.18, .9, .5], [.18, .96, .52], [.52, .9, .5], [.88, .95, .5]]
-        .map(([x, r, h]) => ({ kind: 'stand', art: 'pine', opts: DARK_PINE, x, r, h })),
-      ...[[-.75, .62, .42], [.7, .6, .42], [-.35, .7, .38], [.36, .68, .38]]
-        .map(([x, r, h]) => ({ kind: 'stand', art: 'pine', opts: NIGHT_PINE, x, r, h, anim: 'sway' })),
-      { kind: 'stand', art: 'catWalk', x: 0, r: .3, h: .24, anim: 'walk', tap: true },
-      { kind: 'stand', art: 'mushroom', opts: { color: '#c06fd6' }, x: -.55, r: .15, h: .11, tap: true },
-      { kind: 'stand', art: 'mushroom', x: .55, r: .1, h: .09, tap: true },
+    layers: [
+      SKY({ sky: 'forest', moon: true, hills: '#2f4f5e' }),
+      { r: .8, w: .86, h: .36, strip: '#2f5446', pieces: [-.88, -.6, -.32, .32, .6, .88].map((x) => P('pine', x, 1, DARK_PINE)) },
+      { r: .5, w: .76, h: .28, strip: '#3f7554', pieces: [P('pine', -.78, 1, NIGHT_PINE), P('pine', -.3, .85, NIGHT_PINE), P('pine', .78, 1, NIGHT_PINE)] },
+      { r: .1, w: .56, h: .16, strip: '#4f8a62', pieces: [P('mushroom', -.75, .5, { color: '#c06fd6' }), P('catWalk', .42, 1)] },
     ],
   },
   {
-    ground: ['#3f6a52', '#5d8a68'], fireflies: 9,
+    ground: ['#3f6a52', '#5d8a68'],
+    prints: [{ art: 'pond', x: .2, r: .3, w: .3 }],
     text: 'いけの ほとりで、ちいさな ほしが ないて いました。「そらへ かえれなく なっちゃったの」',
-    items: [
-      BACK({ sky: 'forest', hills: '#2f4f5e' }),
-      ...[[-.85, .9, .48], [-.4, .86, .45], [.2, .92, .5], [.7, .88, .47]]
-        .map(([x, r, h]) => ({ kind: 'stand', art: 'pine', opts: DARK_PINE, x, r, h })),
-      { kind: 'flat', art: 'pond', x: .15, r: .45, w: .42 },
-      { kind: 'stand', art: 'reeds', x: -.18, r: .62, h: .22, anim: 'sway' },
-      { kind: 'stand', art: 'reeds', x: .58, r: .4, h: .2, anim: 'sway' },
-      { kind: 'stand', art: 'starChar', opts: { face: 'cry' }, x: .32, r: .64, h: .17, anim: 'bob', tap: true },
-      { kind: 'stand', art: 'catSit', x: -.45, r: .3, h: .26, tap: true },
-      { kind: 'stand', art: 'tree', opts: NIGHT_TREE, x: -.88, r: .42, h: .36, anim: 'sway' },
+    layers: [
+      SKY({ sky: 'forest', hills: '#2f4f5e' }),
+      { r: .78, w: .86, h: .34, strip: '#2f5446', pieces: [-.85, -.45, .45, .85].map((x) => P('pine', x, 1, DARK_PINE)) },
+      { r: .5, w: .72, h: .2, strip: '#3f7554', pieces: [P('reeds', -.6, 1), P('starChar', .55, .85, { face: 'cry' }), P('reeds', .9, .9)] },
+      { r: .08, w: .5, h: .17, strip: '#4f8a62', pieces: [P('catSit', -.45, 1)] },
     ],
   },
   {
     ground: ['#46695a', '#6a8f78'],
     text: 'ミケは ほしを つれて、いちばん たかい おかへ。ほしは 「ありがとう」と いって、そらへ かえって いきました。',
-    items: [
-      BACK({ sky: 'night', moon: true, hills: '#3f5a80' }),
-      { kind: 'stand', art: 'hillBig', opts: { color: '#5b8f68', cat: true }, x: -.08, r: .62, w: .38 },
-      { kind: 'float', art: 'starChar', opts: { face: 'smile' }, x: -.04, r: .58, z: .2, h: .11, anim: 'rise' },
-      { kind: 'stand', art: 'pine', opts: NIGHT_PINE, x: -.86, r: .45, h: .42, anim: 'sway' },
-      { kind: 'stand', art: 'pine', opts: NIGHT_PINE, x: .8, r: .52, h: .45, anim: 'sway' },
-      { kind: 'stand', art: 'mushroom', x: .45, r: .15, h: .09, tap: true },
+    layers: [
+      SKY({ sky: 'night', moon: true, hills: '#3f5a80' }, [P('starChar', .12, .17, { face: 'smile' }, .6)]),
+      { r: .62, w: .6, h: .3, strip: null, pieces: [P('hillBig', 0, 1, { color: '#5b8f68', cat: true })] },
+      { r: .3, w: .8, h: .25, strip: '#4f8a62', pieces: [P('pine', -.85, 1, NIGHT_PINE), P('pine', .85, .95, NIGHT_PINE)] },
+      { r: .05, w: .4, h: .1, strip: '#5d9a6c', pieces: [P('mushroom', .5, .9)] },
     ],
   },
   {
     ground: ['#4f7466', '#6f927e'],
     text: 'それから まいばん、ミケの いえの うえで、ひとつの ほしが ぴかぴか ひかって います。',
     sub: 'おしまい',
-    items: [
-      BACK({ sky: 'end', moon: true, hills: '#4a628a' }),
-      { kind: 'float', art: 'starChar', opts: { face: 'smile' }, x: .5, r: .8, z: .32, h: .13, anim: 'twinkle', tap: true },
-      { kind: 'stand', art: 'house', opts: { lit: true, wall: '#e8dcc3', roof: '#b85d68' }, x: .28, r: .66, h: .42 },
-      { kind: 'stand', art: 'pine', opts: NIGHT_PINE, x: -.84, r: .6, h: .45, anim: 'sway' },
-      { kind: 'stand', art: 'tree', opts: NIGHT_TREE, x: .86, r: .38, h: .36, anim: 'sway' },
-      { kind: 'stand', art: 'catSit', x: -.25, r: .3, h: .26, tap: true },
+    layers: [
+      SKY({ sky: 'end', moon: true, hills: '#4a628a' }, [P('starChar', .42, .22, { face: 'smile' }, .62)]),
+      { r: .7, w: .82, h: .33, strip: '#4f8a62', pieces: [P('pine', -.84, 1, NIGHT_PINE), P('house', .4, .92, { lit: true, wall: '#e8dcc3', roof: '#b85d68' })] },
+      { r: .38, w: .72, h: .22, strip: '#4f8a62', pieces: [P('tree', .82, 1, NIGHT_TREE)] },
+      { r: .08, w: .5, h: .17, strip: '#5d9a6c', pieces: [P('catSit', -.35, 1)] },
     ],
   },
 ];
