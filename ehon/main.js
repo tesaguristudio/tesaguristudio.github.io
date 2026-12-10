@@ -1,11 +1,16 @@
 import * as THREE from 'three';
-import { ART, SCENES, drawCover, drawPage, drawDesk, TEXT_AREA } from './story.js?v=7';
-import { startHeadTracking } from './headtrack.js?v=7';
+import { ART, SCENES, drawCover, drawPage, drawDesk, TEXT_AREA } from './story.js?v=8';
+import { startHeadTracking } from './headtrack.js?v=8';
 
-// 画面1ピクセル（CSS）が実際に何センチくらいか。スマホ・タブレットのおおよその値。
-const CM_PER_PX = 0.0165;
-// ふだんの目の位置（cm、画面の中心から）。画面を窓にして、その奥の机をななめ上から見おろす
-const EYE = new THREE.Vector3(0, 22, 30);
+// 画面1ピクセル（CSS）が実際に何センチくらいか。スマホ・タブレットのおおよその値（設定で直せる）
+const IS_TABLET = /iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
+  (/Android/.test(navigator.userAgent) && !/Mobile/.test(navigator.userAgent));
+let CM_PER_PX = IS_TABLET ? 0.0192 : 0.0160;
+// すべて実際の長さ（cm）で考える。画面がガラスの窓で、そのすぐ奥に机と本がある。
+// 目の位置は画面の中心から測る（x 右、y 上、z 手前）。顔が見えないときは、画面の正面 33cm から見ているとする
+const EYE = new THREE.Vector3(0, 0, 33);
+// スマホを持つ傾き（画面がどれだけ上を向いているか）。センサーが使えないときは 45°
+const DEFAULT_TILT = 45 * Math.PI / 180;
 const OPEN_SEC = 1.8, FLIP_SEC = 1.5, CLOSE_SEC = 1.8;
 let SPEED = 1;   // 試験用（大きくすると、ゆっくりになる）
 
@@ -21,7 +26,7 @@ const easeInOut = (k) => k < .5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
 const V3 = THREE.Vector3;
 
 const state = {
-  mode: null, strength: 1.6, flipX: false, flipY: false,
+  mode: null, strength: 1, flipX: false, flipY: false,
   rel: new V3(),      // ふだんの位置からのずれ（なめらかにしたもの）
   relTarget: new V3(),
   raw: null, center: null, lastSeen: 0, tracker: null,
@@ -38,7 +43,10 @@ renderer.toneMappingExposure = 1.05;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#1f150e');
-scene.fog = new THREE.Fog('#1f150e', 60, 140);
+scene.fog = new THREE.Fog('#1f150e', 70, 150);
+// 机の世界。実際の重力にあわせて傾ける（スマホを傾けても、机は水平のまま）
+const world = new THREE.Group();
+scene.add(world);
 const camera = new THREE.PerspectiveCamera();
 
 // 部屋のあかり（やわらかい）と、机のライト（影をつくる）
@@ -48,8 +56,8 @@ lamp.castShadow = true;
 lamp.shadow.mapSize.set(2048, 2048);
 lamp.shadow.bias = -0.0003;
 lamp.shadow.normalBias = 0.03;
-lamp.shadow.camera.near = 20; lamp.shadow.camera.far = 140;
-scene.add(hemi, lamp, lamp.target);
+lamp.shadow.camera.near = 5; lamp.shadow.camera.far = 120;
+scene.add(hemi); world.add(lamp, lamp.target);
 
 // 紙のざらざら
 const paperNoise = (() => {
@@ -74,16 +82,17 @@ function paper(g, w, h, alpha = .22) {
 let D = {};
 function computeDims() {
   const W = window.innerWidth * CM_PER_PX, H = window.innerHeight * CM_PER_PX;
-  // 画面の大きさにあわせて、本と机の位置を決める（横向きのスマホで、絵本くらいの見え方になるように）
-  const k = Math.min(W / 13.9, H / 6.4 * 1.15);
-  const BW = 16.5 * k, BH = 11.2 * k;
+  // 本の中心は、画面のガラスから DEPTH cm 奥。そこで窓いっぱいに少しゆとりがある大きさにする
+  const DEPTH = 6;
+  const seen = Math.min(W, H * 2.1) * (EYE.z + DEPTH) / EYE.z;
+  const BW = seen * .6, BH = BW * .68;
+  const k = BW / 16.5;
   D = {
     W, H, BW, BH, PW: BW / 2,
     T: .9 * k,              // ページのたば（片がわ）のあつみ
     BOARD: .22 * k,         // 表紙の板のあつみ
     OVER: .3 * k,           // 表紙の板が、ページより外に出ている分
-    deskY: -24.5 * k,         // 机の面の高さ（画面の中心から）
-    bookZ: -33 * k,         // 本の中心の奥行き（画面から）
+    DEPTH, pivotY: -H * .1,
   };
 }
 
@@ -291,7 +300,7 @@ function pageEdgeTexture() {
 }
 
 function buildBook() {
-  if (book) { scene.remove(book.root); disposeTree(book.root); }
+  if (book) { world.remove(book.root); disposeTree(book.root); }
   clearTextures();
   computeDims();
   const { W, H, BW, BH, PW, T, BOARD, OVER } = D;
@@ -302,14 +311,14 @@ function buildBook() {
   const dt = tex(dc); dt.wrapS = dt.wrapT = THREE.RepeatWrapping; dt.repeat.set(5, 5);
   const desk = new THREE.Mesh(new THREE.PlaneGeometry(220, 220), new THREE.MeshStandardMaterial({ map: dt, roughness: .75 }));
   desk.rotation.x = -Math.PI / 2;
-  desk.position.set(0, D.deskY - T - BOARD, D.bookZ - 40);
+  desk.position.set(0, -T - BOARD, -40);
   desk.receiveShadow = true;
   root.add(desk);
 
   // 本（本の中の座標で作って、机の上にねかせる）
   const place = new THREE.Group();
   place.rotation.x = -Math.PI / 2;
-  place.position.set(0, D.deskY, D.bookZ);
+  place.position.set(0, 0, 0);
   root.add(place);
   const bookG = new THREE.Group(); place.add(bookG);
 
@@ -356,12 +365,12 @@ function buildBook() {
   leaf.add(coverBoard);
   bookG.add(leaf);
 
-  scene.add(root);
+  world.add(root);
   book = { root, place, bookG, L, R, leaf, front, back, coverBoard };
 
   // 机のライト：左うしろの上から
-  lamp.position.set(-BW * 1.1, D.deskY + BW * 2.6, D.bookZ - BW * 1.2);
-  lamp.target.position.set(0, D.deskY, D.bookZ);
+  lamp.position.set(-BW * 1.1, BW * 2.6, -BW * 1.2);
+  lamp.target.position.set(0, 0, 0);
   lamp.angle = 30 * DEG;
 }
 
@@ -502,13 +511,53 @@ window.addEventListener('keydown', (e) => { if (e.key === 'ArrowRight') goNext()
 // ---------------- 窓のカメラ ----------------
 function updateCamera() {
   const { W, H } = D;
-  const ex = EYE.x + state.rel.x, ey = EYE.y + state.rel.y, ez = Math.max(EYE.z + state.rel.z, 8);
+  const ex = EYE.x + state.rel.x, ey = EYE.y + state.rel.y, ez = Math.min(Math.max(EYE.z + state.rel.z, 12), 90);
   const near = .5, far = 400, k = near / ez;
   camera.position.set(ex, ey, ez);
   camera.rotation.set(0, 0, 0);
   camera.updateMatrixWorld();
   camera.projectionMatrix.makePerspective((-W / 2 - ex) * k, (W / 2 - ex) * k, (H / 2 - ey) * k, (-H / 2 - ey) * k, near, far);
   camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+}
+
+// ---------------- 傾きセンサー ----------------
+// 画面から見た「上（重力の反対）」の向き。これにあわせて机を傾けると、机が本物のように水平に見える
+const tilt = { up: new V3(0, Math.cos(DEFAULT_TILT), Math.sin(DEFAULT_TILT)), target: new V3(0, Math.cos(DEFAULT_TILT), Math.sin(DEFAULT_TILT)), last: 0, on: true };
+function onOrientation(e) {
+  if (e.beta == null || e.gamma == null) return;
+  const b = e.beta * DEG, g = e.gamma * DEG;
+  // 端末の座標での「上」
+  const dx = -Math.cos(b) * Math.sin(g), dy = Math.sin(b), dz = Math.cos(b) * Math.cos(g);
+  // 画面の向き（横向きの左右）にあわせて、画面の座標になおす
+  const a = ((screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0);
+  let u;
+  if (a === 90) u = new V3(-dy, dx, dz);
+  else if (a === 270 || a === -90) u = new V3(dy, -dx, dz);
+  else if (a === 180) u = new V3(-dx, -dy, dz);
+  else u = new V3(dx, dy, dz);
+  // 読んでいるとき、画面の上がわは上を向いているはず。逆になったら、横向きの左右のとり方がちがう機種なので直す
+  if (u.y < -.2) { u.x = -u.x; u.y = -u.y; }
+  // 見やすい範囲におさめる（立てすぎ・寝かせすぎ・ひねりすぎのときは、そこで止める）
+  let t = Math.atan2(u.z, u.y), roll = Math.atan2(u.x, Math.hypot(u.y, u.z));
+  t = Math.min(Math.max(t, 22 * DEG), 75 * DEG);
+  roll = Math.min(Math.max(roll, -25 * DEG), 25 * DEG);
+  tilt.target.set(Math.sin(roll), Math.cos(roll) * Math.cos(t), Math.cos(roll) * Math.sin(t));
+  tilt.last = performance.now();
+}
+async function startTiltSensor() {
+  window.addEventListener('deviceorientation', onOrientation);
+  try {
+    // iPhone は許可がいる（許可されないと、センサーの値が来ないだけ）
+    if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') await DeviceOrientationEvent.requestPermission();
+  } catch (e) { console.warn('傾きセンサーが使えません', e); }
+}
+const Y_AXIS = new V3(0, 1, 0);
+function updateWorld(dt) {
+  if (!tilt.on || performance.now() - tilt.last > 1500) tilt.target.set(0, Math.cos(DEFAULT_TILT), Math.sin(DEFAULT_TILT));
+  tilt.up.lerp(tilt.target, 1 - Math.exp(-dt * 6)).normalize();
+  // 本の中心（画面の少し奥）を中心にして、机の世界を傾ける
+  world.quaternion.setFromUnitVectors(Y_AXIS, tilt.up);
+  world.position.set(0, D.pivotY, -D.DEPTH);
 }
 
 // ---------------- 動き ----------------
@@ -518,6 +567,7 @@ function animate() {
   const t = clock.elapsedTime;
   if (state.mode === 'camera' && performance.now() - state.lastSeen > 1200) state.relTarget.set(0, 0, 0);
   state.rel.lerp(state.relTarget, 1 - Math.exp(-dt * 18));
+  updateWorld(dt);
   updateCamera();
   stepAnim(t);
   // ひらききったところで、紙のしなりで少しゆれてから止まる
@@ -551,8 +601,8 @@ function setupDrag() {
   canvas.addEventListener('pointermove', (ev) => {
     if (ev.pointerType !== 'mouse' && ev.buttons === 0) return;
     const nx = ev.clientX / innerWidth - .5, ny = ev.clientY / innerHeight - .5;
-    const s = state.strength / 1.6;
-    state.relTarget.set(-nx * 26 * s, ny * 16 * s, 0);
+    const s = state.strength;
+    state.relTarget.set(-nx * 24 * s, ny * 14 * s, 0);
   });
   canvas.addEventListener('pointerup', (ev) => { if (ev.pointerType !== 'mouse') state.relTarget.set(0, 0, 0); });
   showStatus('', '');
@@ -571,9 +621,11 @@ async function setupCamera() {
         if (state.flipX) x = -x;
         if (state.flipY) y = -y;
         state.raw = { x, y, z };
-        if (!state.center) state.center = { x, y, z };   // 最初に見えた位置を「ふだんの位置」とする
+        // 最初に見えた位置を「画面の正面」とする（カメラが画面のどこについているかは機種でちがうため）。
+        // 画面までの距離は、測った実際の値をそのまま使う
+        if (!state.center) state.center = { x, y, z };
         const s = state.strength;
-        state.relTarget.set((x - state.center.x) * s, (y - state.center.y) * s, Math.max(-20, Math.min(30, (z - state.center.z) * .8)));
+        state.relTarget.set((x - state.center.x) * s, (y - state.center.y) * s, (z - EYE.z) * s);
         state.lastSeen = performance.now();
       },
     });
@@ -606,7 +658,9 @@ function updateDebug() {
   $('debug').textContent =
     `mode: ${state.mode}  追跡: ${state.tracker ? state.tracker.fps : 0} fps\n` +
     `目のずれ: x ${r.x.toFixed(1)} / y ${r.y.toFixed(1)} / z ${r.z.toFixed(1)} cm\n` +
-    `本: ${D.BW.toFixed(1)} × ${D.BH.toFixed(1)} cm`;
+    `目の位置: 画面から ${(EYE.z + r.z).toFixed(0)} cm\n` +
+    `画面: ${D.W.toFixed(1)} × ${D.H.toFixed(1)} cm  本: ${D.BW.toFixed(1)} × ${D.BH.toFixed(1)} cm\n` +
+    `傾き: ${(Math.atan2(tilt.up.z, tilt.up.y) / DEG).toFixed(0)}°  センサー: ${performance.now() - tilt.last < 1500 ? 'あり' : 'なし'}`;
 }
 setInterval(() => { if ($('panel').classList.contains('open')) updateDebug(); }, 500);
 
@@ -677,6 +731,7 @@ if (isInApp) {
 $('inAppOk').addEventListener('click', () => $('inApp').classList.remove('show'));
 
 function begin(kind) {
+  startTiltSensor();   // iPhone はボタンを押したときにしか許可をきけない
   if (canFullscreen && !isStandalone && !isInApp) enterFullscreen();   // ボタンを押したときだけ全画面にできる
   if (!isStandalone) $('full').style.display = 'block';
   if (!canFullscreen && !isStandalone && !isInApp) setTimeout(() => showHint('ホーム画面に追加すると、バーなしの全画面で読めます（⛶ で説明）'), 6000);
@@ -693,6 +748,12 @@ $('recenter').addEventListener('click', () => {
   if (state.raw) { state.center = { ...state.raw }; showHint('いまの位置を「ふだんの位置」にしました'); }
 });
 $('strength').addEventListener('input', (e) => { state.strength = +e.target.value; });
+$('useTilt').addEventListener('change', (e) => { tilt.on = e.target.checked; });
+// 画面の実際の横幅（cm）。ものさしで測って合わせると、距離感がより正確になる
+const syncWidth = () => { $('screenW').value = (innerWidth * CM_PER_PX).toFixed(1); $('screenWVal').textContent = (innerWidth * CM_PER_PX).toFixed(1); };
+syncWidth();
+$('screenW').addEventListener('input', (e) => { CM_PER_PX = +e.target.value / innerWidth; $('screenWVal').textContent = (+e.target.value).toFixed(1); });
+$('screenW').addEventListener('change', () => rebuild());
 $('showPreview').addEventListener('change', (e) => $('preview').classList.toggle('show', e.target.checked));
 $('flipX').addEventListener('change', (e) => { state.flipX = e.target.checked; state.center = null; });
 $('flipY').addEventListener('change', (e) => { state.flipY = e.target.checked; state.center = null; });
@@ -706,6 +767,7 @@ function rebuild() {
   buildBook();
   if (keep < 0) showClosed(); else showOpen(keep);
   checkOrientation();
+  syncWidth();
 }
 let resizeTimer = 0;
 window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(rebuild, 150); });
@@ -715,6 +777,7 @@ requestAnimationFrame(animate);
 
 // 試験用
 window.__ehon = {
+  tilt: () => ({ last: tilt.last, up: tilt.up.toArray(), perm: typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission }),
   state, goNext, goPrev, slow: (k) => { SPEED = k; },
   get pageIndex() { return pageIndex; }, get busy() { return !!anim; },
   setRel: (x, y, z) => { state.relTarget.set(x, y, z); state.rel.set(x, y, z); },
