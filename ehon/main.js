@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { ART, SCENES, drawSky } from './story.js';
-import { startHeadTracking } from './headtrack.js';
+import { ART, SCENES, drawSky } from './story.js?v=4';
+import { startHeadTracking } from './headtrack.js?v=4';
 
 // 画面1ピクセル（CSS）が実際に何センチくらいか。スマホ・タブレットのおおよその値。
 const CM_PER_PX = 0.0165;
@@ -440,38 +440,79 @@ function checkOrientation() {
 $('rotateOk').addEventListener('click', () => { state.rotateDismissed = true; checkOrientation(); });
 
 // ---------------- 全画面 ----------------
-const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const UA = navigator.userAgent;
+const isIOS = /iPhone|iPad|iPod/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isAndroid = /Android/.test(UA);
+// アプリの中のブラウザ（X・LINE・Instagram など）。全画面にできないことが多い
+const isInApp = /; wv\)|FBAN|FBAV|Instagram|Line\/|Twitter|KAKAOTALK/i.test(UA);
 const isStandalone = window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone === true;
 // iPhone の Safari は、ページを全画面にできない（ホーム画面に追加して開くと、バーなしになる）
-const canFullscreen = !/iPhone|iPod/.test(navigator.userAgent) && !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+const canFullscreen = !/iPhone|iPod/.test(UA) && !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
 const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+let fullRequested = false;   // 一度でも全画面をたのんだか（その後に外れたら、もどすボタンを出す）
 async function enterFullscreen() {
   const el = document.documentElement;
+  fullRequested = true;
   try {
     if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' });
     else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
-  } catch (e) { console.warn('全画面にできませんでした', e); return; }
+  } catch (e) {
+    console.warn('全画面にできませんでした', e);
+    showFullPrompt();
+    return;
+  }
   try { await screen.orientation?.lock?.('landscape'); } catch (e) { /* 横向き固定ができない端末もある */ }
 }
 function exitFullscreen() {
+  fullRequested = false;
   if (document.exitFullscreen) document.exitFullscreen();
   else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
 }
+function showHomeTip() {
+  $('tipSteps').innerHTML = isIOS
+    ? '<li>Safari の <span class="share">共有 ⬆︎</span> ボタンをおす</li><li>「ホーム画面に追加」をえらぶ</li><li>ホーム画面にできた「とびだすえほん」から開く</li>'
+    : '<li>Chrome の右上の <b>⋮</b>（メニュー）をおす</li><li>「ホーム画面に追加」または「アプリをインストール」をえらぶ</li><li>ホーム画面にできた「とびだすえほん」から開く</li>';
+  $('homeTip').classList.add('show');
+}
+// 全画面がはずれたとき（カメラの許可の画面などで）に出す、大きなボタン
+function showFullPrompt() {
+  if (!canFullscreen || isStandalone || isFull()) return;
+  $('fullPrompt').classList.add('show');
+}
+document.addEventListener('fullscreenchange', () => {
+  if (isFull()) $('fullPrompt').classList.remove('show');
+  else if (fullRequested) setTimeout(showFullPrompt, 300);
+});
+document.addEventListener('webkitfullscreenchange', () => { if (isFull()) $('fullPrompt').classList.remove('show'); });
+$('fullPromptGo').addEventListener('click', () => { $('fullPrompt').classList.remove('show'); enterFullscreen(); });
+$('fullPromptNo').addEventListener('click', () => { $('fullPrompt').classList.remove('show'); fullRequested = false; });
 $('full').addEventListener('click', () => {
-  if (canFullscreen) { if (isFull()) exitFullscreen(); else enterFullscreen(); }
-  else $('homeTip').classList.add('show');
+  if (canFullscreen && !isInApp) { if (isFull()) exitFullscreen(); else enterFullscreen(); }
+  else if (isInApp) $('inApp').classList.add('show');
+  else showHomeTip();
 });
 $('homeTipOk').addEventListener('click', () => $('homeTip').classList.remove('show'));
+$('homeTipMore').addEventListener('click', () => { $('fullPrompt').classList.remove('show'); showHomeTip(); });
+
+// アプリの中のブラウザなら、Chrome で開きなおすボタンを出す
+if (isInApp) {
+  const url = location.href.replace(/^https?:\/\//, '');
+  $('openChrome').href = isAndroid ? `intent://${url}#Intent;scheme=https;package=com.android.chrome;end` : location.href;
+  $('inAppNote').style.display = 'block';
+  $('openChrome2').href = $('openChrome').href;
+}
+$('inAppOk').addEventListener('click', () => $('inApp').classList.remove('show'));
 
 function begin(kind) {
-  if (canFullscreen && !isStandalone) enterFullscreen();   // ボタンを押したときだけ全画面にできる
-  if (!isStandalone && (canFullscreen || isIOS)) $('full').style.display = 'block';
-  if (isIOS && !canFullscreen && !isStandalone) setTimeout(() => showHint('ホーム画面に追加すると、バーなしの全画面で読めます（⛶ で説明）'), 5000);
+  if (canFullscreen && !isStandalone && !isInApp) enterFullscreen();   // ボタンを押したときだけ全画面にできる
+  if (!isStandalone) $('full').style.display = 'block';
+  if (!canFullscreen && !isStandalone && !isInApp) setTimeout(() => showHint('ホーム画面に追加すると、バーなしの全画面で読めます（⛶ で説明）'), 5000);
   $('intro').style.display = 'none';
   $('gear').style.display = 'block';
   $('book-ui').style.display = 'flex';
-  if (kind === 'camera') setupCamera(); else setupDrag();
+  if (kind === 'camera') setupCamera().then(() => setTimeout(showFullPromptIfLost, 500)); else setupDrag();
 }
+function showFullPromptIfLost() { if (fullRequested) showFullPrompt(); }
 $('startCam').addEventListener('click', () => begin('camera'));
 $('startDrag').addEventListener('click', () => begin('drag'));
 $('gear').addEventListener('click', () => { $('panel').classList.toggle('open'); updateDebug(); });
