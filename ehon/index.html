@@ -189,15 +189,24 @@
     <button class="btn" id="homeTipOk">わかった</button>
   </div>
 </div>
+<div class="overlay" id="calib">
+  <div class="card">
+    <h2>距離あわせ（はじめの1回だけ）</h2>
+    <p>スマホを横向きにして、<b>画面と目のあいだを 30cm</b>（A4 の紙の長い辺くらい）にします。<br>画面の<b>正面</b>から見て、「あわせる」を押してください。<br>頭の動きと本の動きが、ぴったり合うようになります。</p>
+    <button class="btn" id="calibGo">あわせる</button>
+    <button class="btn ghost" id="calibNo">あとで</button>
+  </div>
+</div>
 <div id="panel">
   <label>動きの大きさ（1 = 実際と同じ） <input type="range" id="strength" min="0.5" max="2" step="0.1" value="1"></label>
   <label>画面の横幅 <span id="screenWVal"></span> cm <input type="range" id="screenW" min="8" max="32" step="0.1"></label>
   <label>カメラの映像を表示 <input type="checkbox" id="showPreview"></label>
   <label>左右を反対にする <input type="checkbox" id="flipX"></label>
   <label>上下を反対にする <input type="checkbox" id="flipY"></label>
+  <button class="btn ghost" id="calibOpen" style="display:none">距離あわせ（30cm）</button>
   <div class="debug" id="debug"></div>
 </div>
 
-<script type="module" src="./main.js?v=10"></script>
+<script type="module" src="./main.js?v=11"></script>
 </body>
 </html>
