@@ -439,7 +439,34 @@ function checkOrientation() {
 }
 $('rotateOk').addEventListener('click', () => { state.rotateDismissed = true; checkOrientation(); });
 
+// ---------------- 全画面 ----------------
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone === true;
+// iPhone の Safari は、ページを全画面にできない（ホーム画面に追加して開くと、バーなしになる）
+const canFullscreen = !/iPhone|iPod/.test(navigator.userAgent) && !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+async function enterFullscreen() {
+  const el = document.documentElement;
+  try {
+    if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' });
+    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+  } catch (e) { console.warn('全画面にできませんでした', e); return; }
+  try { await screen.orientation?.lock?.('landscape'); } catch (e) { /* 横向き固定ができない端末もある */ }
+}
+function exitFullscreen() {
+  if (document.exitFullscreen) document.exitFullscreen();
+  else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+}
+$('full').addEventListener('click', () => {
+  if (canFullscreen) { if (isFull()) exitFullscreen(); else enterFullscreen(); }
+  else $('homeTip').classList.add('show');
+});
+$('homeTipOk').addEventListener('click', () => $('homeTip').classList.remove('show'));
+
 function begin(kind) {
+  if (canFullscreen && !isStandalone) enterFullscreen();   // ボタンを押したときだけ全画面にできる
+  if (!isStandalone && (canFullscreen || isIOS)) $('full').style.display = 'block';
+  if (isIOS && !canFullscreen && !isStandalone) setTimeout(() => showHint('ホーム画面に追加すると、バーなしの全画面で読めます（⛶ で説明）'), 5000);
   $('intro').style.display = 'none';
   $('gear').style.display = 'block';
   $('book-ui').style.display = 'flex';

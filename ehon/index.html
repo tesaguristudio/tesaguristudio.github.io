@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="robots" content="noindex">
 <title>飛び出す絵本（試作）</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#3a2b25">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="とびだすえほん">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
 <style>
   :root { --ink: #3b2f5c; --pink: #ff8fb8; --paper: #fffaf0; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -72,6 +80,19 @@
     background: rgba(255, 250, 240, .9); box-shadow: 0 2px 10px rgba(0,0,0,.2); z-index: 6; display: none;
   }
   #gear { right: max(10px, env(safe-area-inset-right)); width: 42px; font-size: 19px; }
+  #full {
+    position: fixed; bottom: max(8px, env(safe-area-inset-bottom)); right: calc(max(10px, env(safe-area-inset-right)) + 50px);
+    width: 42px; height: 42px; border-radius: 999px; background: rgba(255, 250, 240, .9); box-shadow: 0 2px 10px rgba(0,0,0,.2);
+    z-index: 6; display: none; font-size: 18px;
+  }
+  #homeTip {
+    position: fixed; inset: 0; z-index: 15; display: none; place-items: center; padding: 16px; background: rgba(58, 43, 37, .6);
+  }
+  #homeTip.show { display: grid; }
+  #homeTip .card { width: min(440px, 100%); background: var(--paper); border-radius: 18px; padding: 16px 20px; font-size: 14px; line-height: 1.7; box-shadow: 0 10px 30px rgba(0,0,0,.3); }
+  #homeTip h2 { margin: 0 0 6px; font-size: 17px; }
+  #homeTip ol { margin: 0 0 12px; padding-left: 1.3em; }
+  #homeTip .share { display: inline-block; border: 1.5px solid #4a7cff; color: #4a7cff; border-radius: 5px; padding: 0 5px; font-size: 12px; }
   #recenter { left: max(10px, env(safe-area-inset-left)); padding: 0 14px; font-size: 13px; font-weight: 700; }
   #panel {
     position: fixed; right: max(10px, env(safe-area-inset-right)); bottom: calc(max(8px, env(safe-area-inset-bottom)) + 50px);
@@ -151,7 +172,19 @@
 <video id="preview" playsinline muted></video>
 <div id="hint"></div>
 <button id="recenter">◎ 中心合わせ</button>
+<button id="full" aria-label="全画面">⛶</button>
 <button id="gear" aria-label="設定">⚙︎</button>
+<div id="homeTip">
+  <div class="card">
+    <h2>バーなしの全画面で読むには</h2>
+    <ol>
+      <li>Safari の <span class="share">共有 ⬆︎</span> ボタンをおす</li>
+      <li>「ホーム画面に追加」をえらぶ</li>
+      <li>ホーム画面にできた「とびだすえほん」から開く</li>
+    </ol>
+    <button class="btn" id="homeTipOk">わかった</button>
+  </div>
+</div>
 <div id="panel">
   <label>飛び出す強さ <input type="range" id="strength" min="0.5" max="3" step="0.1" value="1.6"></label>
   <label>カメラの映像を表示 <input type="checkbox" id="showPreview"></label>
