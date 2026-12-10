@@ -1,17 +1,16 @@
-// 絵本の中身：切り抜きの絵（ART）と、場面（SCENES）。
+// 絵本の中身：切り抜きの絵（ART）、表紙とページの絵、場面（SCENES）。
 // お話を差しかえるときは、SCENES を書きかえる。
 //
+// 本は机の上に開いて置いてある。画面が机の面で、ページは画面のすぐ下にある。
 // 場面の部品（items）の書き方
-//   kind: 'stand' … ページから起き上がる切り抜き（下のふちが床につく）
-//         'float' … 宙に浮かぶもの（月・星・雲など）
-//         'flat'  … 床に寝ている絵（池など）
+//   kind: 'stand' … ページから起き上がる切り抜き（下のふちがページにつく）
+//         'float' … 宙に浮かぶもの（流れ星・ほしなど）
+//         'flat'  … ページにはりついた絵（池など）
 //   art:  ART の名前。opts はその絵への指定
-//   x:    左右の位置（-1 = 左はし、1 = 右はし）
-//   z:    奥行き（0 = 画面のすぐ奥、1 = いちばん奥のページ）
-//   h:    高さ（画面の高さに対する割合）。w を書くと幅（画面の幅に対する割合）で決める
-//   y:    float の高さ（-1 = 下はし、1 = 上はし）。ふだんの位置から見たときの、画面の上での高さ。
-//         上のほうは文章の枠と重なるので、0.4 くらいまでにする
-//   lift: stand を床から持ち上げる量（画面の高さに対する割合）
+//   x:    左右の位置（-1 = 本の左はし、1 = 右はし）
+//   r:    前後の位置（0 = 文章のすぐ上の手前、1 = ページのいちばん奥）
+//   h:    高さ（本の高さに対する割合）。w を書くと幅（本の幅に対する割合）で決める
+//   z:    float の、ページからの高さ（本の高さに対する割合）
 //   anim: 'sway' | 'bob' | 'walk' | 'fall' | 'rise' | 'twinkle'
 //   tap:  true にすると、タップでぴょんと跳ねる
 
@@ -184,7 +183,31 @@ export const ART = {
       const x = 30 + r() * 200, y = 40 + r() * 55;
       g.beginPath(); g.moveTo(x - 3, y + 3); g.lineTo(x, y - 4); g.lineTo(x + 3, y + 3); g.strokeStyle = 'rgba(255,255,255,.25)'; g.lineWidth = 1.4; g.stroke();
     }
+    if (o.cat) { g.save(); g.translate(130 - 40 * .34, -5); g.scale(.34, .34); ART.catBack().draw(g); g.restore(); }
   } }),
+
+  // いちばん奥に立つ空の板（上のふちは雲の形）。opts.sky = 空の種類、sun / moon / hills
+  backdrop: (o = {}) => { const aspect = o.aspect || 4; return { aspect, draw(g) {
+    const w = 100 * aspect;
+    const shape = () => {
+      g.beginPath(); g.moveTo(0, 100); g.lineTo(0, 26);
+      const n = Math.round(aspect * 3), step = w / n;
+      for (let i = 0; i < n; i++) g.quadraticCurveTo(step * (i + .5), 4 + (i % 2) * 8, step * (i + 1), 22 + (i % 3) * 3);
+      g.lineTo(w, 100); g.closePath();
+    };
+    g.save(); shape(); g.clip();
+    drawSky(g, w, 100, o.sky || 'evening');
+    if (o.sun) { ell(g, w * .78, 52, 17, 17, '#ffb07a', null); ell(g, w * .78, 52, 13, 13, '#ff9a5a', OUT, 1.4); }
+    if (o.moon) { ell(g, w * .2, 44, 14, 14, '#fff3b0', OUT, 1.4); ell(g, w * .2 - 4, 40, 3, 3, '#f2df8a', null); ell(g, w * .2 + 5, 48, 4, 4, '#f2df8a', null); }
+    if (o.hills) {
+      g.beginPath(); g.moveTo(0, 100); g.lineTo(0, 74);
+      const n = Math.round(aspect * 1.5), step = w / n;
+      for (let i = 0; i < n; i++) g.quadraticCurveTo(step * (i + .5), 50 + (i % 2) * 10, step * (i + 1), 72);
+      g.lineTo(w, 100); g.closePath(); g.fillStyle = o.hills; g.fill(); g.strokeStyle = OUT; g.lineWidth = 1.4; g.stroke();
+    }
+    g.restore();
+    shape(); g.strokeStyle = OUT; g.lineWidth = 2; g.stroke();
+  } }; },
 
   grass: (o = {}) => ({ aspect: 12, draw(g) {
     const r = rng(o.seed || 5);
@@ -285,121 +308,197 @@ export function drawSky(g, w, h, kind) {
   }
 }
 
-const FLOOR = { cover: '#f3dfb6', evening: '#b9dc95', night: '#4d6f63', forest: '#37594b', pond: '#4e7a5c', hill: '#47695a' };
-const LIGHT = {
-  day: { hemi: 1.7, hemiColor: '#ffffff', ground: '#d9c7a0', sun: 2.0, sunColor: '#ffffff' },
-  evening: { hemi: 1.5, hemiColor: '#ffe6cf', ground: '#c9a98a', sun: 1.9, sunColor: '#ffd2a0' },
-  night: { hemi: 1.15, hemiColor: '#c9d2ff', ground: '#5a5480', sun: 1.2, sunColor: '#d6dcff' },
-};
+// ---------------- 表紙 ----------------
+export const TITLE = ['ミケと', 'おちてきた ほし'];
+export function drawCover(g, w, h) {
+  const gr = g.createLinearGradient(0, 0, w, h);
+  gr.addColorStop(0, '#e9817a'); gr.addColorStop(1, '#cf5f63');
+  g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  // 背の近くのみぞ
+  g.fillStyle = 'rgba(0,0,0,.12)'; g.fillRect(w * .035, 0, w * .012, h);
+  // 絵の窓
+  const u = h / 100;
+  const fx = w * .12, fy = h * .3, fw = w * .8, fh = h * .5;
+  g.save(); g.translate(fx, fy); g.beginPath(); g.roundRect(0, 0, fw, fh, 3 * u); g.clip(); drawSky(g, fw, fh, 'night');
+  g.fillStyle = '#4d6f63'; g.fillRect(0, fh * .8, fw, fh * .2);
+  const s1 = fh * .55 / 100; g.save(); g.translate(fw * .5 - 40 * s1, fh * .3); g.scale(s1, s1); ART.catBack().draw(g); g.restore();
+  const s2 = fh * .26 / 100; g.save(); g.translate(fw * .64, fh * .06); g.scale(s2, s2); ART.starChar({ face: 'smile' }).draw(g); g.restore();
+  g.restore();
+  g.lineWidth = .8 * u; g.strokeStyle = '#fff3e0'; g.beginPath(); g.roundRect(fx, fy, fw, fh, 3 * u); g.stroke();
+  // 題名
+  g.fillStyle = '#fff8ec'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = `bold ${7 * u}px "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif`;
+  g.fillText(TITLE[0], w * .52, h * .1);
+  g.font = `bold ${10 * u}px "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif`;
+  g.fillText(TITLE[1], w * .52, h * .2);
+  g.font = `${4.2 * u}px "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif`;
+  g.fillStyle = 'rgba(255,248,236,.85)';
+  g.fillText('とびだす えほん', w * .52, h * .9);
+  // 金のふち
+  g.strokeStyle = 'rgba(255,230,170,.7)'; g.lineWidth = .6 * u; g.strokeRect(w * .07, h * .03, w * .9, h * .94);
+}
 
+// ---------------- ページ（印刷されている絵と文章） ----------------
+export const TEXT_AREA = .32;   // ページの下から、文章をのせる部分の割合
+const FONT = '"Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif';
+
+// 分かち書きの区切り（空白）で折り返す
+function wrapJa(g, text, maxW) {
+  const tokens = text.split(/(?<= )/);
+  const lines = []; let cur = '';
+  for (const t of tokens) {
+    if (g.measureText(cur + t).width <= maxW || !cur) cur += t;
+    else { lines.push(cur.trimEnd()); cur = t; }
+    while (g.measureText(cur.trimEnd()).width > maxW) {
+      let k = cur.length - 1; while (k > 1 && g.measureText(cur.slice(0, k)).width > maxW) k--;
+      lines.push(cur.slice(0, k)); cur = cur.slice(k);
+    }
+  }
+  if (cur.trim()) lines.push(cur.trimEnd());
+  return lines;
+}
+
+export function drawPage(g, w, h, sc, side, pageNo) {
+  g.fillStyle = '#fbf4e3'; g.fillRect(0, 0, w, h);
+  const textTop = h * (1 - TEXT_AREA);
+  // 地面の絵
+  const gr = g.createLinearGradient(0, 0, 0, textTop);
+  gr.addColorStop(0, sc.ground[0]); gr.addColorStop(1, sc.ground[1]);
+  g.fillStyle = gr;
+  g.beginPath(); g.moveTo(0, 0); g.lineTo(w, 0); g.lineTo(w, textTop - h * .04);
+  const n = 7;
+  for (let i = n; i > 0; i--) g.quadraticCurveTo(w * (i - .5) / n, textTop + h * .015, w * (i - 1) / n, textTop - h * .04);
+  g.closePath(); g.fill();
+  const r = rng((side === 'L' ? 3 : 7) + sc.text.length);
+  for (let i = 0; i < 26; i++) {
+    const x = r() * w, y = h * .05 + r() * (textTop - h * .14);
+    g.fillStyle = `rgba(255,255,255,${.12 + r() * .15})`;
+    g.beginPath(); g.arc(x, y, h * (.004 + r() * .006), 0, 7); g.fill();
+  }
+  // 文章
+  const fs = h * .062, margin = w * .1;
+  g.font = `${fs}px ${FONT}`; g.fillStyle = '#3b2f2a'; g.textBaseline = 'top';
+  const lines = wrapJa(g, sc.text, w - margin * 2);
+  const half = lines.length >= 2 ? Math.ceil(lines.length / 2) : lines.length;
+  const mine = side === 'L' ? lines.slice(0, half) : lines.slice(half);
+  mine.forEach((t, k) => { g.textAlign = 'left'; g.fillText(t, margin, textTop + h * .055 + k * fs * 1.6); });
+  if (side === 'R' && sc.sub) {
+    g.font = `bold ${fs * 1.15}px ${FONT}`; g.textAlign = 'right'; g.fillStyle = '#c55a62';
+    g.fillText(sc.sub, w - margin, h - fs * 2.2);
+  }
+  // ページ番号
+  g.font = `${fs * .6}px ${FONT}`; g.fillStyle = '#a8977f'; g.textAlign = side === 'L' ? 'left' : 'right';
+  g.fillText(String(pageNo), side === 'L' ? w * .05 : w * .95, h - fs * 1.1);
+  // 紙のざらざら・とじ目のかげ
+  const sh = g.createLinearGradient(side === 'L' ? w : 0, 0, side === 'L' ? w * .88 : w * .12, 0);
+  sh.addColorStop(0, 'rgba(70,45,25,.28)'); sh.addColorStop(1, 'rgba(70,45,25,0)');
+  g.fillStyle = sh; g.fillRect(0, 0, w, h);
+}
+
+// 机の木目
+export function drawDesk(g, w, h) {
+  g.fillStyle = '#a8784f'; g.fillRect(0, 0, w, h);
+  const r = rng(21);
+  for (let i = 0; i < 160; i++) {
+    const y = r() * h, a = .05 + r() * .12;
+    g.strokeStyle = r() < .5 ? `rgba(80,45,20,${a})` : `rgba(255,220,170,${a * .7})`;
+    g.lineWidth = 1 + r() * 3;
+    g.beginPath(); g.moveTo(0, y);
+    for (let x = 0; x <= w; x += w / 8) g.lineTo(x, y + Math.sin(x / w * 6 + i) * h * .006);
+    g.stroke();
+  }
+  for (let i = 0; i < 6; i++) { // ふし
+    const x = r() * w, y = r() * h;
+    g.strokeStyle = 'rgba(80,45,20,.15)'; g.lineWidth = 2;
+    for (let k = 1; k < 5; k++) { g.beginPath(); g.ellipse(x, y, k * 8, k * 3, 0, 0, 7); g.stroke(); }
+  }
+}
+
+// ---------------- 場面 ----------------
 const NIGHT_TREE = { color: '#4f8a6e', light: 'rgba(255,255,255,.12)', trunk: '#6e4e3e' };
 const NIGHT_PINE = { color: '#2f6656', light: 'rgba(255,255,255,.12)', trunk: '#6e4e3e' };
-const NIGHT_GRASS = { colors: ['#4f8a62', '#3f7554', '#5d9a6c'], flowerColors: ['#c9b8ff', '#fff3b0', '#ffffff'] };
+const DARK_PINE = { color: '#285a4c', light: 'rgba(255,255,255,.1)', trunk: '#5e4335' };
+const BACK = (o) => ({ kind: 'stand', art: 'backdrop', opts: { aspect: 6, ...o }, x: 0, r: 1, w: .96 });
 
 export const SCENES = [
   {
-    // 表紙
-    sky: 'cover', floor: FLOOR.cover, light: LIGHT.day,
-    text: 'ミケと おちてきた ほし',
-    sub: '▶ を おして、ページを めくろう',
-    items: [
-      { kind: 'stand', art: 'tree', opts: { fruit: '#ff8f8f' }, x: -.86, z: .82, h: .62, anim: 'sway' },
-      { kind: 'stand', art: 'tree', x: .84, z: .75, h: .55, anim: 'sway' },
-      { kind: 'stand', art: 'sign', opts: { lines: ['ミケと', 'おちてきた ほし'] }, x: .05, z: .55, h: .62 },
-      { kind: 'stand', art: 'catSit', x: -.55, z: .32, h: .36, tap: true },
-      { kind: 'float', art: 'starChar', opts: { face: 'smile' }, x: .6, y: .05, z: .4, h: .2, anim: 'bob', tap: true },
-      { kind: 'float', art: 'cloud', x: -.45, y: .25, z: .95, h: .18, anim: 'bob' },
-      { kind: 'stand', art: 'grass', x: 0, z: .04, w: 1.08 },
-    ],
-  },
-  {
-    sky: 'evening', floor: FLOOR.evening, light: LIGHT.evening,
+    ground: ['#a9d48a', '#cde8b0'],
     text: 'もりの はずれの ちいさな いえに、こねこの ミケが すんで いました。',
     items: [
-      { kind: 'float', art: 'sun', x: .6, y: .3, z: 1, h: .28 },
-      { kind: 'float', art: 'cloud', x: -.6, y: .25, z: .97, h: .18, anim: 'bob' },
-      { kind: 'float', art: 'cloud', x: .05, y: .38, z: .9, h: .13, anim: 'bob' },
-      { kind: 'stand', art: 'hills', x: 0, z: .96, w: 1.2, lift: -.22 },
-      { kind: 'stand', art: 'pine', x: -.88, z: .55, h: .6, anim: 'sway' },
-      { kind: 'stand', art: 'tree', x: -.5, z: .75, h: .62, anim: 'sway' },
-      { kind: 'stand', art: 'house', x: .35, z: .58, h: .6 },
-      { kind: 'stand', art: 'tree', opts: { fruit: '#ff8f8f' }, x: .86, z: .38, h: .5, anim: 'sway' },
-      { kind: 'stand', art: 'catSit', x: -.1, z: .32, h: .32, tap: true },
-      { kind: 'stand', art: 'mushroom', x: -.42, z: .2, h: .13, tap: true },
-      { kind: 'stand', art: 'grass', x: 0, z: .04, w: 1.08 },
+      BACK({ sky: 'evening', sun: true, hills: '#9cc785' }),
+      { kind: 'stand', art: 'pine', x: -.86, r: .62, h: .42, anim: 'sway' },
+      { kind: 'stand', art: 'tree', x: -.52, r: .8, h: .44, anim: 'sway' },
+      { kind: 'stand', art: 'house', x: .3, r: .66, h: .42 },
+      { kind: 'stand', art: 'tree', opts: { fruit: '#ff8f8f' }, x: .82, r: .4, h: .36, anim: 'sway' },
+      { kind: 'stand', art: 'catSit', x: -.12, r: .3, h: .26, tap: true },
+      { kind: 'stand', art: 'mushroom', x: -.42, r: .1, h: .1, tap: true },
+      { kind: 'float', art: 'cloud', x: -.3, r: .8, z: .3, h: .12, anim: 'bob' },
     ],
   },
   {
-    sky: 'night', floor: FLOOR.night, light: LIGHT.night,
+    ground: ['#4f7466', '#6f927e'],
     text: 'ある よる、そらを みあげて いると、ほしが ひとつ すーっと おちて いきました。',
     items: [
-      { kind: 'float', art: 'moon', x: -.62, y: .3, z: 1, h: .26 },
-      { kind: 'float', art: 'shootingStar', x: 0, y: .38, z: .92, h: .11, anim: 'fall' },
-      { kind: 'stand', art: 'hills', opts: { color: '#4a628a' }, x: 0, z: .96, w: 1.2, lift: -.22 },
-      { kind: 'stand', art: 'pine', opts: NIGHT_PINE, x: -.86, z: .6, h: .62, anim: 'sway' },
-      { kind: 'stand', art: 'house', opts: { lit: true, wall: '#e8dcc3', roof: '#b85d68' }, x: .45, z: .62, h: .6 },
-      { kind: 'stand', art: 'tree', opts: NIGHT_TREE, x: .9, z: .3, h: .5, anim: 'sway' },
-      { kind: 'stand', art: 'catBack', x: -.12, z: .34, h: .32, tap: true },
-      { kind: 'stand', art: 'grass', opts: NIGHT_GRASS, x: 0, z: .04, w: 1.08 },
+      BACK({ sky: 'night', moon: true, hills: '#4a628a' }),
+      { kind: 'stand', art: 'pine', opts: NIGHT_PINE, x: -.86, r: .6, h: .45, anim: 'sway' },
+      { kind: 'stand', art: 'house', opts: { lit: true, wall: '#e8dcc3', roof: '#b85d68' }, x: .42, r: .68, h: .42 },
+      { kind: 'stand', art: 'tree', opts: NIGHT_TREE, x: .86, r: .3, h: .36, anim: 'sway' },
+      { kind: 'stand', art: 'catBack', x: -.15, r: .3, h: .26, tap: true },
+      { kind: 'float', art: 'shootingStar', x: 0, r: .85, z: .62, h: .09, anim: 'fall' },
     ],
   },
   {
-    sky: 'forest', floor: FLOOR.forest, light: LIGHT.night, fireflies: 12,
+    ground: ['#36594a', '#557a63'], fireflies: 12,
     text: '「どこに おちたのかな？」 ミケは ほしを さがしに、よるの もりへ でかけます。',
     items: [
-      { kind: 'float', art: 'moon', x: .72, y: .3, z: 1, h: .2 },
-      ...[[-.92, .92, .75], [-.58, .98, .8], [-.22, .9, .72], [.12, .97, .8], [.46, .9, .74], [.84, .96, .78]]
-        .map(([x, z, h]) => ({ kind: 'stand', art: 'pine', opts: { color: '#285a4c', light: 'rgba(255,255,255,.1)', trunk: '#5e4335' }, x, z, h })),
-      ...[[-.78, .62, .64], [.72, .6, .62], [-.38, .7, .58], [.36, .68, .56]]
-        .map(([x, z, h]) => ({ kind: 'stand', art: 'pine', opts: NIGHT_PINE, x, z, h, anim: 'sway' })),
-      { kind: 'stand', art: 'catWalk', x: .02, z: .36, h: .3, anim: 'walk', tap: true },
-      { kind: 'stand', art: 'mushroom', opts: { color: '#c06fd6' }, x: -.55, z: .25, h: .14, tap: true },
-      { kind: 'stand', art: 'mushroom', x: .55, z: .2, h: .11, tap: true },
-      { kind: 'stand', art: 'grass', opts: { ...NIGHT_GRASS, flowers: false, seed: 9 }, x: 0, z: .04, w: 1.08 },
+      BACK({ sky: 'forest', moon: true, hills: '#2f4f5e' }),
+      ...[[-.9, .92, .48], [-.55, .97, .52], [-.18, .9, .5], [.18, .96, .52], [.52, .9, .5], [.88, .95, .5]]
+        .map(([x, r, h]) => ({ kind: 'stand', art: 'pine', opts: DARK_PINE, x, r, h })),
+      ...[[-.75, .62, .42], [.7, .6, .42], [-.35, .7, .38], [.36, .68, .38]]
+        .map(([x, r, h]) => ({ kind: 'stand', art: 'pine', opts: NIGHT_PINE, x, r, h, anim: 'sway' })),
+      { kind: 'stand', art: 'catWalk', x: 0, r: .3, h: .24, anim: 'walk', tap: true },
+      { kind: 'stand', art: 'mushroom', opts: { color: '#c06fd6' }, x: -.55, r: .15, h: .11, tap: true },
+      { kind: 'stand', art: 'mushroom', x: .55, r: .1, h: .09, tap: true },
     ],
   },
   {
-    sky: 'forest', floor: FLOOR.pond, light: LIGHT.night, fireflies: 9,
+    ground: ['#3f6a52', '#5d8a68'], fireflies: 9,
     text: 'いけの ほとりで、ちいさな ほしが ないて いました。「そらへ かえれなく なっちゃったの」',
     items: [
-      ...[[-.85, .95, .72], [-.4, .9, .68], [.2, .96, .74], [.7, .92, .7]]
-        .map(([x, z, h]) => ({ kind: 'stand', art: 'pine', opts: { color: '#285a4c', light: 'rgba(255,255,255,.1)', trunk: '#5e4335' }, x, z, h })),
-      { kind: 'flat', art: 'pond', x: .12, z: .52, w: .62 },
-      { kind: 'stand', art: 'reeds', x: -.3, z: .62, h: .3, anim: 'sway' },
-      { kind: 'stand', art: 'reeds', x: .62, z: .45, h: .26, anim: 'sway' },
-      { kind: 'stand', art: 'starChar', opts: { face: 'cry' }, x: .3, z: .74, h: .22, anim: 'bob', tap: true },
-      { kind: 'stand', art: 'catSit', x: -.45, z: .3, h: .32, tap: true },
-      { kind: 'stand', art: 'tree', opts: NIGHT_TREE, x: -.9, z: .4, h: .5, anim: 'sway' },
-      { kind: 'stand', art: 'grass', opts: NIGHT_GRASS, x: 0, z: .04, w: 1.08 },
+      BACK({ sky: 'forest', hills: '#2f4f5e' }),
+      ...[[-.85, .9, .48], [-.4, .86, .45], [.2, .92, .5], [.7, .88, .47]]
+        .map(([x, r, h]) => ({ kind: 'stand', art: 'pine', opts: DARK_PINE, x, r, h })),
+      { kind: 'flat', art: 'pond', x: .15, r: .45, w: .42 },
+      { kind: 'stand', art: 'reeds', x: -.18, r: .62, h: .22, anim: 'sway' },
+      { kind: 'stand', art: 'reeds', x: .58, r: .4, h: .2, anim: 'sway' },
+      { kind: 'stand', art: 'starChar', opts: { face: 'cry' }, x: .32, r: .64, h: .17, anim: 'bob', tap: true },
+      { kind: 'stand', art: 'catSit', x: -.45, r: .3, h: .26, tap: true },
+      { kind: 'stand', art: 'tree', opts: NIGHT_TREE, x: -.88, r: .42, h: .36, anim: 'sway' },
     ],
   },
   {
-    sky: 'night', floor: FLOOR.hill, light: LIGHT.night,
+    ground: ['#46695a', '#6a8f78'],
     text: 'ミケは ほしを つれて、いちばん たかい おかへ。ほしは 「ありがとう」と いって、そらへ かえって いきました。',
     items: [
-      { kind: 'float', art: 'moon', x: .62, y: .28, z: 1, h: .3 },
-      { kind: 'stand', art: 'hills', opts: { color: '#3f5a80' }, x: 0, z: .98, w: 1.2, lift: -.22 },
-      { kind: 'stand', art: 'hillBig', opts: { color: '#5b8f68' }, x: -.12, z: .62, w: .6 },
-      { kind: 'stand', art: 'catBack', x: -.12, z: .6, h: .22, lift: .33, tap: true },
-      { kind: 'float', art: 'starChar', opts: { face: 'smile' }, x: -.02, y: .05, z: .56, h: .14, anim: 'rise' },
-      { kind: 'stand', art: 'pine', opts: NIGHT_PINE, x: -.9, z: .4, h: .55, anim: 'sway' },
-      { kind: 'stand', art: 'pine', opts: NIGHT_PINE, x: .82, z: .5, h: .6, anim: 'sway' },
-      { kind: 'stand', art: 'grass', opts: NIGHT_GRASS, x: 0, z: .04, w: 1.08 },
+      BACK({ sky: 'night', moon: true, hills: '#3f5a80' }),
+      { kind: 'stand', art: 'hillBig', opts: { color: '#5b8f68', cat: true }, x: -.08, r: .62, w: .38 },
+      { kind: 'float', art: 'starChar', opts: { face: 'smile' }, x: -.04, r: .58, z: .2, h: .11, anim: 'rise' },
+      { kind: 'stand', art: 'pine', opts: NIGHT_PINE, x: -.86, r: .45, h: .42, anim: 'sway' },
+      { kind: 'stand', art: 'pine', opts: NIGHT_PINE, x: .8, r: .52, h: .45, anim: 'sway' },
+      { kind: 'stand', art: 'mushroom', x: .45, r: .15, h: .09, tap: true },
     ],
   },
   {
-    sky: 'end', floor: FLOOR.night, light: LIGHT.night, ending: true,
+    ground: ['#4f7466', '#6f927e'],
     text: 'それから まいばん、ミケの いえの うえで、ひとつの ほしが ぴかぴか ひかって います。',
     sub: 'おしまい',
     items: [
-      { kind: 'float', art: 'moon', x: -.7, y: .3, z: 1, h: .22 },
-      { kind: 'float', art: 'starChar', opts: { face: 'smile' }, x: .62, y: .3, z: .8, h: .16, anim: 'twinkle', tap: true },
-      { kind: 'stand', art: 'hills', opts: { color: '#4a628a' }, x: 0, z: .96, w: 1.2, lift: -.22 },
-      { kind: 'stand', art: 'house', opts: { lit: true, wall: '#e8dcc3', roof: '#b85d68' }, x: .3, z: .62, h: .6 },
-      { kind: 'stand', art: 'pine', opts: NIGHT_PINE, x: -.85, z: .6, h: .6, anim: 'sway' },
-      { kind: 'stand', art: 'tree', opts: NIGHT_TREE, x: .88, z: .4, h: .5, anim: 'sway' },
-      { kind: 'stand', art: 'catSit', x: -.25, z: .32, h: .32, tap: true },
-      { kind: 'stand', art: 'grass', opts: NIGHT_GRASS, x: 0, z: .04, w: 1.08 },
+      BACK({ sky: 'end', moon: true, hills: '#4a628a' }),
+      { kind: 'float', art: 'starChar', opts: { face: 'smile' }, x: .5, r: .8, z: .32, h: .13, anim: 'twinkle', tap: true },
+      { kind: 'stand', art: 'house', opts: { lit: true, wall: '#e8dcc3', roof: '#b85d68' }, x: .28, r: .66, h: .42 },
+      { kind: 'stand', art: 'pine', opts: NIGHT_PINE, x: -.84, r: .6, h: .45, anim: 'sway' },
+      { kind: 'stand', art: 'tree', opts: NIGHT_TREE, x: .86, r: .38, h: .36, anim: 'sway' },
+      { kind: 'stand', art: 'catSit', x: -.25, r: .3, h: .26, tap: true },
     ],
   },
 ];
