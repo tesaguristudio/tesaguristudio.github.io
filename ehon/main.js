@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { ART, SCENES, drawCover, drawPage, drawDesk, TEXT_AREA } from './story.js?v=9';
-import { startHeadTracking } from './headtrack.js?v=9';
+import { ART, SCENES, drawCover, drawPage, drawDesk, TEXT_AREA } from './story.js?v=10';
+import { startHeadTracking } from './headtrack.js?v=10';
 
 // 画面1ピクセル（CSS）が実際に何センチくらいか。スマホ・タブレットのおおよその値（設定で直せる）
 const IS_TABLET = /iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
@@ -40,10 +40,10 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
+renderer.localClippingEnabled = true;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#1f150e');
-scene.fog = new THREE.Fog('#1f150e', 70, 150);
 // 机の世界。実際の重力にあわせて傾ける（スマホを傾けても、机は水平のまま）
 const world = new THREE.Group();
 scene.add(world);
@@ -300,7 +300,7 @@ function pageEdgeTexture() {
 }
 
 function buildBook() {
-  if (book) { world.remove(book.root); disposeTree(book.root); }
+  if (book) { world.remove(book.root); disposeTree(book.root); scene.remove(book.box); disposeTree(book.box); }
   clearTextures();
   computeDims();
   const { W, H, BW, BH, PW, T, BOARD, OVER } = D;
@@ -308,10 +308,16 @@ function buildBook() {
 
   // 机（画面の奥に、水平に広がる）
   const dc = document.createElement('canvas'); dc.width = 1024; dc.height = 1024; drawDesk(dc.getContext('2d'), 1024, 1024);
-  const dt = tex(dc); dt.wrapS = dt.wrapT = THREE.RepeatWrapping; dt.repeat.set(5, 5);
-  const desk = new THREE.Mesh(new THREE.PlaneGeometry(220, 220), new THREE.MeshStandardMaterial({ map: dt, roughness: .75 }));
+  const dt = tex(dc); dt.wrapS = dt.wrapT = THREE.RepeatWrapping; dt.repeat.set(60 / 44, 60 / 44);
+  // 画面のふちにそった箱の中だけに見えるように、はみ出したところは切りとる
+  const inBox = [
+    new THREE.Plane(new V3(-1, 0, 0), W / 2), new THREE.Plane(new V3(1, 0, 0), W / 2),
+    new THREE.Plane(new V3(0, -1, 0), H / 2), new THREE.Plane(new V3(0, 1, 0), H / 2),
+    new THREE.Plane(new V3(0, 0, -1), 0),
+  ];
+  const desk = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial({ map: dt, roughness: .75, clippingPlanes: inBox }));
   desk.rotation.x = -Math.PI / 2;
-  desk.position.set(0, -T - BOARD, -40);
+  desk.position.set(0, -T - BOARD, 0);
   desk.receiveShadow = true;
   root.add(desk);
 
@@ -366,10 +372,28 @@ function buildBook() {
   bookG.add(leaf);
 
   world.add(root);
-  book = { root, place, bookG, L, R, leaf, front, back, coverBoard };
+
+  // スマホの中の箱：画面のふちから、まっすぐ奥へのびる4枚のかべ。机がその底になる。
+  // かべは画面に固定されているので、頭を動かすと「ふちの奥に空間がある」ことがよくわかる
+  const box = new THREE.Group();
+  const wc = document.createElement('canvas'); wc.width = wc.height = 512; drawDesk(wc.getContext('2d'), 512, 512);
+  const wt = tex(wc); wt.wrapS = wt.wrapT = THREE.RepeatWrapping;
+  const DEEP = 30;
+  const wall = (w, h, pos, rot, tint, glow = .55) => {
+    const t = wt.clone(); t.needsUpdate = true; t.repeat.set(w / 22, h / 22);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: t, color: tint, roughness: .8, emissive: '#5a4330', emissiveMap: t, emissiveIntensity: glow }));
+    m.position.copy(pos); m.rotation.set(...rot); m.receiveShadow = true;
+    box.add(m);
+  };
+  wall(DEEP, H, new V3(-W / 2, 0, -DEEP / 2), [0, Math.PI / 2, 0], '#cdb59b');   // 左
+  wall(DEEP, H, new V3(W / 2, 0, -DEEP / 2), [0, -Math.PI / 2, 0], '#cdb59b');   // 右
+  wall(W, DEEP, new V3(0, H / 2, -DEEP / 2), [Math.PI / 2, 0, 0], '#c9b096', 2.2);    // 上（ランプが裏がわなので、そのぶん明るく）
+  wall(W, DEEP, new V3(0, -H / 2, -DEEP / 2), [-Math.PI / 2, 0, 0], '#d8c3a8');  // 下
+  scene.add(box);
+  book = { root, box, place, bookG, L, R, leaf, front, back, coverBoard };
 
   // 机のライト：左うしろの上から
-  lamp.position.set(-BW * 1.1, BW * 2.6, -BW * 1.2);
+  lamp.position.set(-BW * .35, BW * 1.7, BW * .5);   // 見ている人の肩ごしの、少し左上から
   lamp.target.position.set(0, 0, 0);
   lamp.angle = 30 * DEG;
 }
@@ -566,7 +590,9 @@ function animate() {
   const dt = Math.min(clock.getDelta(), .1);
   const t = clock.elapsedTime;
   if (state.mode === 'camera' && performance.now() - state.lastSeen > 1200) state.relTarget.set(0, 0, 0);
-  state.rel.lerp(state.relTarget, 1 - Math.exp(-dt * 18));
+  // カメラのときは、フィルターでならしてあるので、そのまま使う（遅れるとずれて見える）
+  if (state.mode === 'camera' && performance.now() - state.lastSeen < 300) state.rel.copy(state.relTarget);
+  else state.rel.lerp(state.relTarget, 1 - Math.exp(-dt * 12));
   updateWorld(dt);
   updateCamera();
   stepAnim(t);
@@ -623,7 +649,10 @@ function oneEuro(minCutoff, beta) {
     return x;
   };
 }
-const eyeFilter = { x: oneEuro(1.2, .05), y: oneEuro(1.2, .05), z: oneEuro(.4, .02) };
+const eyeFilter = { x: oneEuro(1.5, .25), y: oneEuro(1.5, .25), z: oneEuro(.6, .05) };
+// 顔を見つけるのに少し時間がかかるので、動いている向きに少しだけ先読みする
+const LEAD_SEC = .05;
+const eyePrev = { x: 0, y: 0, t: 0 };
 
 // ---------------- カメラで顔を追う ----------------
 async function setupCamera() {
@@ -636,6 +665,14 @@ async function setupCamera() {
         let { x, y, z } = eye;
         const now = performance.now();
         x = eyeFilter.x(x, now); y = eyeFilter.y(y, now); z = eyeFilter.z(z, now);
+        if (eyePrev.t && now - eyePrev.t < 200) {
+          const k = LEAD_SEC / ((now - eyePrev.t) / 1000);
+          const px = x, py = y;
+          x += Math.max(-1.5, Math.min(1.5, (x - eyePrev.x) * k));
+          y += Math.max(-1.5, Math.min(1.5, (y - eyePrev.y) * k));
+          eyePrev.x = px; eyePrev.y = py;
+        } else { eyePrev.x = x; eyePrev.y = y; }
+        eyePrev.t = now;
         if (state.flipX) x = -x;
         if (state.flipY) y = -y;
         state.raw = { x, y, z };
@@ -765,7 +802,6 @@ $('recenter').addEventListener('click', () => {
   if (state.raw) { state.center = { ...state.raw }; showHint('いまの位置を「ふだんの位置」にしました'); }
 });
 $('strength').addEventListener('input', (e) => { state.strength = +e.target.value; });
-$('useTilt').addEventListener('change', (e) => { tilt.on = e.target.checked; if (tilt.on) startTiltSensor(); });
 // 画面の実際の横幅（cm）。ものさしで測って合わせると、距離感がより正確になる
 const syncWidth = () => { $('screenW').value = (innerWidth * CM_PER_PX).toFixed(1); $('screenWVal').textContent = (innerWidth * CM_PER_PX).toFixed(1); };
 syncWidth();
