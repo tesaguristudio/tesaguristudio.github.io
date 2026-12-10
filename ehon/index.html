@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="robots" content="noindex">
+<title>飛び出す絵本（試作）</title>
+<style>
+  :root { --ink: #3b2f5c; --pink: #ff8fb8; --paper: #fffaf0; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #3a2b25; color: var(--ink);
+    font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+    overscroll-behavior: none; touch-action: none; -webkit-user-select: none; user-select: none;
+  }
+  canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  button { font: inherit; color: inherit; border: 0; cursor: pointer; }
+
+  #intro {
+    position: fixed; inset: 0; display: grid; place-items: center; padding: 16px;
+    background: rgba(58, 43, 37, .45); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); z-index: 10;
+  }
+  #intro .card {
+    width: min(560px, 100%); background: var(--paper); border-radius: 22px; padding: 18px 22px;
+    box-shadow: 0 12px 40px rgba(0,0,0,.3); display: grid; grid-template-columns: 1fr 1fr; gap: 6px 20px; align-items: center;
+  }
+  #intro h1 { margin: 0; font-size: 22px; grid-column: 1 / -1; text-align: center; }
+  #intro ul { margin: 0; padding-left: 1.1em; font-size: 13px; line-height: 1.65; }
+  #intro .btns { display: grid; gap: 10px; }
+  #intro .note { grid-column: 1 / -1; font-size: 11px; color: #8a7fa8; margin: 4px 0 0; text-align: center; }
+  @media (max-width: 520px) { #intro .card { grid-template-columns: 1fr; } }
+  .btn { display: block; width: 100%; padding: 13px 14px; border-radius: 999px; font-size: 15px; font-weight: 700; background: var(--pink); color: #fff; box-shadow: 0 4px 0 #e5679a; }
+  .btn:active { transform: translateY(2px); box-shadow: 0 2px 0 #e5679a; }
+  .btn.ghost { background: #efe9ff; color: var(--ink); box-shadow: 0 4px 0 #d3c8f5; font-size: 13px; }
+
+  /* 本文 */
+  #book-ui {
+    position: fixed; left: 50%; transform: translateX(-50%); top: max(8px, env(safe-area-inset-top));
+    width: min(760px, calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+    display: none; align-items: center; gap: 8px; z-index: 5;
+  }
+  #textbox {
+    flex: 1; background: rgba(255, 250, 240, .93); border-radius: 16px; padding: 8px 14px 6px;
+    box-shadow: 0 3px 12px rgba(0,0,0,.25); text-align: center; transition: opacity .3s;
+  }
+  #textbox.fade { opacity: 0; }
+  #text { margin: 0; font-size: clamp(14px, 2.3vw, 20px); line-height: 1.6; letter-spacing: .04em; }
+  #textbox.cover #text { font-size: clamp(18px, 3.2vw, 26px); font-weight: 700; }
+  #sub { margin: 0; font-size: 12px; color: #8a7fa8; min-height: 0; }
+  #sub:empty { display: none; }
+  #dots { display: flex; justify-content: center; gap: 6px; margin-top: 4px; }
+  #dots span { width: 6px; height: 6px; border-radius: 50%; background: #d9cfe9; }
+  #dots span.on { background: var(--pink); }
+  .nav {
+    width: 50px; height: 50px; flex: none; border-radius: 50%; background: var(--pink); color: #fff; font-size: 20px;
+    box-shadow: 0 3px 0 #e5679a, 0 3px 12px rgba(0,0,0,.25);
+  }
+  .nav:disabled { opacity: .35; }
+  .nav:active:not(:disabled) { transform: translateY(2px); }
+
+  #status {
+    position: fixed; left: 50%; bottom: max(8px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+    background: rgba(255, 250, 240, .9); padding: 5px 12px; border-radius: 999px; font-size: 12px;
+    box-shadow: 0 2px 10px rgba(0,0,0,.15); z-index: 5; white-space: nowrap; display: none;
+  }
+  #status .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #ccc; margin-right: 6px; vertical-align: 1px; }
+  #status.ok .dot { background: #4cd08a; }
+  #status.warn .dot { background: #ffb347; }
+
+  #gear, #recenter {
+    position: fixed; bottom: max(8px, env(safe-area-inset-bottom)); height: 42px; border-radius: 999px;
+    background: rgba(255, 250, 240, .9); box-shadow: 0 2px 10px rgba(0,0,0,.2); z-index: 6; display: none;
+  }
+  #gear { right: max(10px, env(safe-area-inset-right)); width: 42px; font-size: 19px; }
+  #recenter { left: max(10px, env(safe-area-inset-left)); padding: 0 14px; font-size: 13px; font-weight: 700; }
+  #panel {
+    position: fixed; right: max(10px, env(safe-area-inset-right)); bottom: calc(max(8px, env(safe-area-inset-bottom)) + 50px);
+    width: min(290px, calc(100vw - 20px)); background: var(--paper); border-radius: 16px; padding: 10px 14px;
+    box-shadow: 0 8px 30px rgba(0,0,0,.3); z-index: 7; display: none; font-size: 13px;
+  }
+  #panel.open { display: block; }
+  #panel label { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0; }
+  #panel input[type=range] { flex: 1; max-width: 140px; accent-color: var(--pink); }
+  #panel input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--pink); }
+  #panel .debug { font-size: 10.5px; color: #8a7fa8; margin-top: 6px; font-family: ui-monospace, monospace; white-space: pre-line; }
+
+  #preview {
+    position: fixed; left: max(10px, env(safe-area-inset-left)); bottom: calc(max(8px, env(safe-area-inset-bottom)) + 50px);
+    width: 90px; border-radius: 10px; transform: scaleX(-1); z-index: 5; display: none; border: 2px solid rgba(255,255,255,.8);
+  }
+  #preview.show { display: block; }
+
+  #hint {
+    position: fixed; left: 50%; bottom: calc(max(8px, env(safe-area-inset-bottom)) + 50px); transform: translateX(-50%);
+    background: rgba(59, 47, 92, .85); color: #fff; padding: 7px 14px; border-radius: 12px; font-size: 13px;
+    z-index: 5; text-align: center; transition: opacity .6s; pointer-events: none; width: max-content; max-width: calc(100vw - 40px); opacity: 0;
+  }
+
+  #rotate {
+    position: fixed; inset: 0; z-index: 20; display: none; place-items: center; text-align: center;
+    background: rgba(58, 43, 37, .92); color: #fff; padding: 24px;
+  }
+  #rotate.show { display: grid; }
+  #rotate .phone { font-size: 56px; display: inline-block; animation: turn 2s ease-in-out infinite; }
+  @keyframes turn { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
+  #rotate p { font-size: 18px; margin: 16px 0 20px; }
+  #rotate button { background: none; color: #e9dcff; text-decoration: underline; font-size: 13px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js" } }
+</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="intro">
+  <div class="card">
+    <h1>とびだす えほん（試作）</h1>
+    <ul>
+      <li>インカメラで<b>顔の位置</b>を追いかけて、のぞく角度に合わせて絵本を描きます。</li>
+      <li>スマホを<b>横向き</b>にして顔の正面で持ち、頭をゆっくり動かしてみてください。</li>
+      <li><b>片目をつむる</b>と、もっと飛び出して見えます。</li>
+    </ul>
+    <div class="btns">
+      <button class="btn" id="startCam">カメラではじめる</button>
+      <button class="btn ghost" id="startDrag">カメラなしで読む（指でなぞる）</button>
+    </div>
+    <p class="note">カメラの映像はこの端末の中だけで使い、どこにも送ったり保存したりしません。</p>
+  </div>
+</div>
+
+<div id="rotate">
+  <div>
+    <div class="phone">📱</div>
+    <p>スマホを よこむきに してね</p>
+    <button id="rotateOk">このまま見る</button>
+  </div>
+</div>
+
+<div id="book-ui">
+  <button class="nav" id="prev" aria-label="まえのページ">◀</button>
+  <div id="textbox">
+    <p id="text"></p>
+    <p id="sub"></p>
+    <div id="dots"></div>
+  </div>
+  <button class="nav" id="next" aria-label="つぎのページ">▶</button>
+</div>
+
+<div id="status"><span class="dot"></span><span id="statusText"></span></div>
+<video id="preview" playsinline muted></video>
+<div id="hint"></div>
+<button id="recenter">◎ 中心合わせ</button>
+<button id="gear" aria-label="設定">⚙︎</button>
+<div id="panel">
+  <label>飛び出す強さ <input type="range" id="strength" min="0.5" max="3" step="0.1" value="1.6"></label>
+  <label>カメラの映像を表示 <input type="checkbox" id="showPreview"></label>
+  <label>左右を反対にする <input type="checkbox" id="flipX"></label>
+  <label>上下を反対にする <input type="checkbox" id="flipY"></label>
+  <div class="debug" id="debug"></div>
+</div>
+
+<script type="module" src="./main.js"></script>
+</body>
+</html>
