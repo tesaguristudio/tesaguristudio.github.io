@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { ART, SCENES, drawCover, drawPage, drawDesk, TEXT_AREA } from './story.js?v=10';
-import { startHeadTracking } from './headtrack.js?v=10';
+import { ART, SCENES, drawCover, drawPage, drawDesk, TEXT_AREA } from './story.js?v=11';
+import { startHeadTracking } from './headtrack.js?v=11';
 
 // 画面1ピクセル（CSS）が実際に何センチくらいか。スマホ・タブレットのおおよその値（設定で直せる）
 const IS_TABLET = /iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
@@ -589,9 +589,10 @@ const clock = new THREE.Clock();
 function animate() {
   const dt = Math.min(clock.getDelta(), .1);
   const t = clock.elapsedTime;
-  if (state.mode === 'camera' && performance.now() - state.lastSeen > 1200) state.relTarget.set(0, 0, 0);
-  // カメラのときは、フィルターでならしてあるので、そのまま使う（遅れるとずれて見える）
-  if (state.mode === 'camera' && performance.now() - state.lastSeen < 300) state.rel.copy(state.relTarget);
+  const fresh = performance.now() - state.lastSeen;
+  if (state.mode === 'camera' && fresh > 1200) state.relTarget.set(0, 0, 0);
+  // カメラのときは、フィルターでならしたうえで先読みした位置をそのまま使う（遅れるとずれて見える）
+  if (state.mode === 'camera' && fresh < 300) state.rel.copy(predictedEye());
   else state.rel.lerp(state.relTarget, 1 - Math.exp(-dt * 12));
   updateWorld(dt);
   updateCamera();
@@ -649,10 +650,55 @@ function oneEuro(minCutoff, beta) {
     return x;
   };
 }
-const eyeFilter = { x: oneEuro(1.5, .25), y: oneEuro(1.5, .25), z: oneEuro(.6, .05) };
-// 顔を見つけるのに少し時間がかかるので、動いている向きに少しだけ先読みする
-const LEAD_SEC = .05;
-const eyePrev = { x: 0, y: 0, t: 0 };
+let eyeFilter;
+const resetFilter = () => { eyeFilter = { x: oneEuro(1.5, .25), y: oneEuro(1.5, .25), z: oneEuro(.6, .05) }; };
+resetFilter();
+// インカメラの画角や目の幅は人・機種でちがうので、「距離あわせ」で求めた倍率をかける（端末に保存）
+let camScale = +(localStorage.getItem('ehon.camScale') || 1) || 1;
+// 最新の目の位置（ならしたもの）と、その速さ。描くときに、表示される時刻までの動きを先読みする
+const track = { x: 0, y: 0, z: EYE.z, vx: 0, vy: 0, t: 0 };
+const rawZs = [];
+const DISPLAY_LAG = 20;      // 描いてから画面に出るまでのおおよその時間（ms）
+const MAX_LEAD = 120;        // 先読みしすぎない（ms）
+
+function onEyeSample(eye) {
+  if (!eye) return;
+  let { x, y, z } = eye;
+  rawZs.push(z); if (rawZs.length > 15) rawZs.shift();
+  x *= camScale; y *= camScale; z *= camScale;
+  if (state.flipX) x = -x;
+  if (state.flipY) y = -y;
+  const t = eye.t || performance.now();
+  x = eyeFilter.x(x, t); y = eyeFilter.y(y, t); z = eyeFilter.z(z, t);
+  if (track.t && t > track.t && t - track.t < 200) {
+    const dt = (t - track.t) / 1000, cap = (v) => Math.max(-80, Math.min(80, v));
+    track.vx += .5 * (cap((x - track.x) / dt) - track.vx);
+    track.vy += .5 * (cap((y - track.y) / dt) - track.vy);
+  } else { track.vx = track.vy = 0; }
+  Object.assign(track, { x, y, z, t });
+  state.raw = { x, y, z };
+  // 最初に見えた位置を「画面の正面」とする（カメラが画面のどこについているかは機種でちがうため）
+  if (!state.center) state.center = { x, y, z };
+  state.lastSeen = performance.now();
+}
+// 描く直前に呼ぶ：撮った時刻から、画面に出る時刻までの分だけ先へすすめた目の位置
+function predictedEye() {
+  const lead = Math.max(0, Math.min(MAX_LEAD, performance.now() + DISPLAY_LAG - track.t)) / 1000;
+  const s = state.strength, c = state.center || track;
+  return new V3((track.x + track.vx * lead - c.x) * s, (track.y + track.vy * lead - c.y) * s, (track.z - EYE.z) * s);
+}
+
+// ---------------- 距離あわせ ----------------
+// 画面から目まで 30cm（A4 の紙の長い辺くらい）にして押すと、測った距離が 30cm になるように倍率を決める
+function calibrate() {
+  if (rawZs.length < 5 || performance.now() - state.lastSeen > 500) { showHint('顔が見えていません。画面の正面から見てね'); return false; }
+  const zs = [...rawZs].sort((a, b) => a - b), mid = zs[zs.length >> 1];
+  camScale = Math.min(2.5, Math.max(.4, 30 / mid));
+  localStorage.setItem('ehon.camScale', String(camScale));
+  resetFilter(); track.t = 0; state.center = null;
+  showHint(`あわせました（倍率 ${camScale.toFixed(2)}）。この位置が「正面」です`);
+  return true;
+}
 
 // ---------------- カメラで顔を追う ----------------
 async function setupCamera() {
@@ -660,29 +706,7 @@ async function setupCamera() {
     state.tracker = await startHeadTracking({
       video: $('preview'),
       onStatus: showStatus,
-      onEye: (eye) => {
-        if (!eye) return;
-        let { x, y, z } = eye;
-        const now = performance.now();
-        x = eyeFilter.x(x, now); y = eyeFilter.y(y, now); z = eyeFilter.z(z, now);
-        if (eyePrev.t && now - eyePrev.t < 200) {
-          const k = LEAD_SEC / ((now - eyePrev.t) / 1000);
-          const px = x, py = y;
-          x += Math.max(-1.5, Math.min(1.5, (x - eyePrev.x) * k));
-          y += Math.max(-1.5, Math.min(1.5, (y - eyePrev.y) * k));
-          eyePrev.x = px; eyePrev.y = py;
-        } else { eyePrev.x = x; eyePrev.y = y; }
-        eyePrev.t = now;
-        if (state.flipX) x = -x;
-        if (state.flipY) y = -y;
-        state.raw = { x, y, z };
-        // 最初に見えた位置を「画面の正面」とする（カメラが画面のどこについているかは機種でちがうため）。
-        // 画面までの距離は、測った実際の値をそのまま使う
-        if (!state.center) state.center = { x, y, z };
-        const s = state.strength;
-        state.relTarget.set((x - state.center.x) * s, (y - state.center.y) * s, (z - EYE.z) * s);
-        state.lastSeen = performance.now();
-      },
+      onEye: onEyeSample,
     });
   } catch (err) {
     console.warn(err);
@@ -693,7 +717,9 @@ async function setupCamera() {
   }
   state.mode = 'camera';
   $('recenter').style.display = 'block';
-  showHint('本をタップすると ひらきます。頭をゆっくり動かしてみてね');
+  $('calibOpen').style.display = 'block';
+  if (!localStorage.getItem('ehon.camScale')) setTimeout(() => $('calib').classList.add('show'), 1500);
+  else showHint('頭をゆっくり動かしてみてね。片目をつむると、もっと飛び出して見えます');
 }
 
 // ---------------- 画面まわり ----------------
@@ -711,7 +737,8 @@ function showHint(text) {
 function updateDebug() {
   const r = state.rel;
   $('debug').textContent =
-    `mode: ${state.mode}  追跡: ${state.tracker ? state.tracker.fps : 0} fps\n` +
+    `mode: ${state.mode}  追跡: ${state.tracker ? state.tracker.fps : 0} fps（${state.tracker && state.tracker.worker ? '別スレッド' : '同じスレッド'}）\n` +
+    `距離あわせの倍率: ${camScale.toFixed(2)}\n` +
     `目のずれ: x ${r.x.toFixed(1)} / y ${r.y.toFixed(1)} / z ${r.z.toFixed(1)} cm\n` +
     `目の位置: 画面から ${(EYE.z + r.z).toFixed(0)} cm\n` +
     `画面: ${D.W.toFixed(1)} × ${D.H.toFixed(1)} cm  本: ${D.BW.toFixed(1)} × ${D.BH.toFixed(1)} cm\n` +
@@ -808,8 +835,14 @@ syncWidth();
 $('screenW').addEventListener('input', (e) => { CM_PER_PX = +e.target.value / innerWidth; $('screenWVal').textContent = (+e.target.value).toFixed(1); });
 $('screenW').addEventListener('change', () => rebuild());
 $('showPreview').addEventListener('change', (e) => $('preview').classList.toggle('show', e.target.checked));
-$('flipX').addEventListener('change', (e) => { state.flipX = e.target.checked; state.center = null; });
-$('flipY').addEventListener('change', (e) => { state.flipY = e.target.checked; state.center = null; });
+$('flipX').addEventListener('change', (e) => { state.flipX = e.target.checked; state.center = null; resetFilter(); track.t = 0; });
+$('flipY').addEventListener('change', (e) => { state.flipY = e.target.checked; state.center = null; resetFilter(); track.t = 0; });
+$('calibOpen').addEventListener('click', () => { $('panel').classList.remove('open'); $('calib').classList.add('show'); });
+$('calibGo').addEventListener('click', () => { if (calibrate()) $('calib').classList.remove('show'); });
+$('calibNo').addEventListener('click', () => {
+  $('calib').classList.remove('show');
+  showHint('頭をゆっくり動かしてみてね。片目をつむると、もっと飛び出して見えます');
+});
 
 function rebuild() {
   renderer.setSize(window.innerWidth, window.innerHeight, false);
