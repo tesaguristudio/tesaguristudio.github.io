@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { ART, SCENES, drawCover, drawPage, drawDesk, TEXT_AREA } from './story.js?v=8';
-import { startHeadTracking } from './headtrack.js?v=8';
+import { ART, SCENES, drawCover, drawPage, drawDesk, TEXT_AREA } from './story.js?v=9';
+import { startHeadTracking } from './headtrack.js?v=9';
 
 // 画面1ピクセル（CSS）が実際に何センチくらいか。スマホ・タブレットのおおよその値（設定で直せる）
 const IS_TABLET = /iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
@@ -522,7 +522,7 @@ function updateCamera() {
 
 // ---------------- 傾きセンサー ----------------
 // 画面から見た「上（重力の反対）」の向き。これにあわせて机を傾けると、机が本物のように水平に見える
-const tilt = { up: new V3(0, Math.cos(DEFAULT_TILT), Math.sin(DEFAULT_TILT)), target: new V3(0, Math.cos(DEFAULT_TILT), Math.sin(DEFAULT_TILT)), last: 0, on: true };
+const tilt = { up: new V3(0, Math.cos(DEFAULT_TILT), Math.sin(DEFAULT_TILT)), target: new V3(0, Math.cos(DEFAULT_TILT), Math.sin(DEFAULT_TILT)), last: 0, on: false };
 function onOrientation(e) {
   if (e.beta == null || e.gamma == null) return;
   const b = e.beta * DEG, g = e.gamma * DEG;
@@ -609,6 +609,22 @@ function setupDrag() {
   showHint('本をタップすると ひらきます。指でなぞると、のぞく角度が変わります');
 }
 
+// ---------------- 手ぶれ・ゆれをおさえるフィルター（One Euro Filter） ----------------
+// ゆっくり動くときは強くならし、速く動くときは遅れないようにする
+function oneEuro(minCutoff, beta) {
+  let x = null, dx = 0, tPrev = 0;
+  const alpha = (cut, dt) => 1 / (1 + 1 / (2 * Math.PI * cut * dt));
+  return (v, t) => {
+    if (x === null) { x = v; tPrev = t; return v; }
+    const dt = Math.max((t - tPrev) / 1000, 1e-3); tPrev = t;
+    const d = (v - x) / dt;
+    dx += alpha(1, dt) * (d - dx);
+    x += alpha(minCutoff + beta * Math.abs(dx), dt) * (v - x);
+    return x;
+  };
+}
+const eyeFilter = { x: oneEuro(1.2, .05), y: oneEuro(1.2, .05), z: oneEuro(.4, .02) };
+
 // ---------------- カメラで顔を追う ----------------
 async function setupCamera() {
   try {
@@ -618,6 +634,8 @@ async function setupCamera() {
       onEye: (eye) => {
         if (!eye) return;
         let { x, y, z } = eye;
+        const now = performance.now();
+        x = eyeFilter.x(x, now); y = eyeFilter.y(y, now); z = eyeFilter.z(z, now);
         if (state.flipX) x = -x;
         if (state.flipY) y = -y;
         state.raw = { x, y, z };
@@ -731,7 +749,6 @@ if (isInApp) {
 $('inAppOk').addEventListener('click', () => $('inApp').classList.remove('show'));
 
 function begin(kind) {
-  startTiltSensor();   // iPhone はボタンを押したときにしか許可をきけない
   if (canFullscreen && !isStandalone && !isInApp) enterFullscreen();   // ボタンを押したときだけ全画面にできる
   if (!isStandalone) $('full').style.display = 'block';
   if (!canFullscreen && !isStandalone && !isInApp) setTimeout(() => showHint('ホーム画面に追加すると、バーなしの全画面で読めます（⛶ で説明）'), 6000);
@@ -748,7 +765,7 @@ $('recenter').addEventListener('click', () => {
   if (state.raw) { state.center = { ...state.raw }; showHint('いまの位置を「ふだんの位置」にしました'); }
 });
 $('strength').addEventListener('input', (e) => { state.strength = +e.target.value; });
-$('useTilt').addEventListener('change', (e) => { tilt.on = e.target.checked; });
+$('useTilt').addEventListener('change', (e) => { tilt.on = e.target.checked; if (tilt.on) startTiltSensor(); });
 // 画面の実際の横幅（cm）。ものさしで測って合わせると、距離感がより正確になる
 const syncWidth = () => { $('screenW').value = (innerWidth * CM_PER_PX).toFixed(1); $('screenWVal').textContent = (innerWidth * CM_PER_PX).toFixed(1); };
 syncWidth();
