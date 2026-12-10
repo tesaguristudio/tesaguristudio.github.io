@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="robots" content="noindex">
+<title>のぞき箱（試作）</title>
+<style>
+  :root {
+    --ink: #3b2f5c;
+    --pink: #ff8fb8;
+    --lav: #b9a6ff;
+    --paper: #fffaf5;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #2a2140;
+    font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+    color: var(--ink);
+    overscroll-behavior: none;
+    touch-action: none;
+    -webkit-user-select: none; user-select: none;
+  }
+  canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+
+  /* はじめの画面 */
+  #intro {
+    position: fixed; inset: 0; display: grid; place-items: center; padding: 24px;
+    background: rgba(42, 33, 64, .55); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    z-index: 10;
+  }
+  #intro .card {
+    width: min(420px, 100%); background: var(--paper); border-radius: 24px; padding: 24px 22px 20px;
+    box-shadow: 0 12px 40px rgba(0,0,0,.25); text-align: center;
+  }
+  #intro h1 { margin: 0 0 4px; font-size: 26px; letter-spacing: .04em; }
+  #intro .sub { margin: 0 0 16px; font-size: 13px; color: #8a7fa8; }
+  #intro ul { text-align: left; margin: 0 0 18px; padding-left: 1.2em; font-size: 14px; line-height: 1.7; }
+  #intro .note { font-size: 11.5px; color: #8a7fa8; margin: 12px 0 0; line-height: 1.6; }
+  button {
+    font: inherit; color: inherit; border: 0; cursor: pointer;
+  }
+  .btn {
+    display: block; width: 100%; padding: 14px 16px; border-radius: 999px; font-size: 16px; font-weight: 700;
+    background: var(--pink); color: #fff; box-shadow: 0 4px 0 #e5679a;
+  }
+  .btn:active { transform: translateY(2px); box-shadow: 0 2px 0 #e5679a; }
+  .btn.ghost { background: #efe9ff; color: var(--ink); box-shadow: 0 4px 0 #d3c8f5; margin-top: 10px; font-size: 14px; }
+  .btn.ghost:active { box-shadow: 0 2px 0 #d3c8f5; }
+
+  /* 上の状態表示 */
+  #status {
+    position: fixed; left: 50%; top: max(10px, env(safe-area-inset-top)); transform: translateX(-50%);
+    background: rgba(255, 250, 245, .9); padding: 6px 14px; border-radius: 999px; font-size: 12.5px;
+    box-shadow: 0 2px 10px rgba(0,0,0,.15); z-index: 5; white-space: nowrap; display: none;
+  }
+  #status .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #ccc; margin-right: 6px; vertical-align: 1px; }
+  #status.ok .dot { background: #4cd08a; }
+  #status.warn .dot { background: #ffb347; }
+
+  /* 右下の設定 */
+  #gear {
+    position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom));
+    width: 48px; height: 48px; border-radius: 50%; background: rgba(255,250,245,.92); font-size: 22px;
+    box-shadow: 0 2px 10px rgba(0,0,0,.2); z-index: 6; display: none;
+  }
+  #recenter {
+    position: fixed; left: max(14px, env(safe-area-inset-left)); bottom: max(14px, env(safe-area-inset-bottom));
+    height: 48px; padding: 0 16px; border-radius: 999px; background: rgba(255,250,245,.92); font-size: 14px; font-weight: 700;
+    box-shadow: 0 2px 10px rgba(0,0,0,.2); z-index: 6; display: none;
+  }
+  #panel {
+    position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: calc(max(14px, env(safe-area-inset-bottom)) + 60px);
+    width: min(300px, calc(100vw - 28px)); background: var(--paper); border-radius: 18px; padding: 14px 16px;
+    box-shadow: 0 8px 30px rgba(0,0,0,.3); z-index: 7; display: none; font-size: 14px;
+  }
+  #panel.open { display: block; }
+  #panel label { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0; }
+  #panel input[type=range] { flex: 1; max-width: 150px; accent-color: var(--pink); }
+  #panel input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--pink); }
+  #panel .debug { font-size: 11px; color: #8a7fa8; margin-top: 8px; font-family: ui-monospace, monospace; white-space: pre-line; }
+
+  #preview {
+    position: fixed; left: max(14px, env(safe-area-inset-left)); top: max(48px, calc(env(safe-area-inset-top) + 40px));
+    width: 96px; border-radius: 12px; transform: scaleX(-1); z-index: 5; display: none;
+    border: 2px solid rgba(255,255,255,.8); box-shadow: 0 2px 10px rgba(0,0,0,.3);
+  }
+  #preview.show { display: block; }
+
+  #hint {
+    position: fixed; left: 50%; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 62px); transform: translateX(-50%);
+    background: rgba(59, 47, 92, .82); color: #fff; padding: 8px 14px; border-radius: 12px; font-size: 13px;
+    z-index: 5; text-align: center; transition: opacity .6s; pointer-events: none; width: max-content; max-width: calc(100vw - 40px);
+    opacity: 0;
+  }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js" } }
+</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="intro">
+  <div class="card">
+    <h1>のぞき箱</h1>
+    <p class="sub">試作品 ・ 画面の奥に、小さな箱があるように見えます</p>
+    <ul>
+      <li>インカメラで<b>顔の位置</b>を追いかけて、見る角度に合わせて箱の中を描きます。</li>
+      <li>スマホを顔の正面で持ち、<b>頭を左右・上下に</b>ゆっくり動かしてみてください。</li>
+      <li><b>片目をつむる</b>と、もっと立体に見えます。</li>
+      <li>中のキャラクターをタップすると、ぴょんと跳ねます。</li>
+    </ul>
+    <button class="btn" id="startCam">カメラではじめる</button>
+    <button class="btn ghost" id="startDrag">カメラなしで試す（指でなぞる）</button>
+    <p class="note">カメラの映像はこの端末の中だけで使い、どこにも送ったり保存したりしません。<br>
+      初回は顔を見つける仕組みの読み込みに数秒かかります。</p>
+  </div>
+</div>
+
+<div id="status"><span class="dot"></span><span id="statusText"></span></div>
+<video id="preview" playsinline muted></video>
+<div id="hint"></div>
+<button id="recenter">◎ 中心合わせ</button>
+<button id="gear" aria-label="設定">⚙︎</button>
+<div id="panel">
+  <label>立体の強さ <input type="range" id="strength" min="0.5" max="3" step="0.1" value="1.6"></label>
+  <label>箱の奥行き <input type="range" id="depth" min="0.5" max="2" step="0.1" value="1.1"></label>
+  <label>カメラの映像を表示 <input type="checkbox" id="showPreview"></label>
+  <label>左右を反対にする <input type="checkbox" id="flipX"></label>
+  <label>上下を反対にする <input type="checkbox" id="flipY"></label>
+  <div class="debug" id="debug"></div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+const MP_VER = '0.10.21';
+const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}`;
+const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+
+// 画面1ピクセル（CSS）が実際に何センチくらいか。スマホ・タブレットのおおよその値。
+const CM_PER_PX = 0.0165;
+const IPD_CM = 6.3;          // 黒目と黒目のあいだ（大人の平均）
+const CAM_HFOV_DEG = 66;     // インカメラの画角（長い辺方向・おおよそ）
+const DEFAULT_Z = 38;        // 顔が見つからないときの、目と画面の距離（cm）
+
+const $ = (id) => document.getElementById(id);
+const canvas = $('view');
+const state = {
+  mode: null,            // 'camera' | 'drag'
+  strength: 1.6,
+  depthScale: 1.1,
+  flipX: false,
+  flipY: false,
+  head: new THREE.Vector3(0, 0, DEFAULT_Z),   // 実際に使う（なめらかにした）目の位置
+  target: new THREE.Vector3(0, 0, DEFAULT_Z), // 計測した目の位置
+  raw: null,                                  // カメラ基準の生の位置（中心合わせ前）
+  center: null,                               // 中心合わせの基準
+  lastSeen: 0,
+  trackFps: 0,
+};
+
+// ---------------- 3D の準備 ----------------
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#2a2140');
+const camera = new THREE.PerspectiveCamera();
+camera.matrixAutoUpdate = true;
+
+let box = { W: 6, H: 12, D: 7 };   // 画面の幅・高さ（cm）と箱の奥行き
+let world = null;                   // 作りなおすときに捨てるグループ
+const prizes = [];
+const bubbles = [];
+let claw = null;
+
+// 色えらび
+const PALETTE = ['#ffd84d', '#7fb8ff', '#c49bff', '#ff9ec4', '#8fe3b5', '#ffb37a', '#ffffff'];
+
+// 32bit の決まった乱数（毎回おなじ並びになる）
+function rng(seed) {
+  let s = seed >>> 0;
+  return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+function canvasTexture(w, h, draw, repeatX = 1, repeatY = 1) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(repeatX, repeatY);
+  t.anisotropy = 4;
+  return t;
+}
+
+function floorTexture() {
+  return canvasTexture(256, 256, (g, w, h) => {
+    g.fillStyle = '#7fd1c7'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#6cc0b6'; g.fillRect(0, 0, w / 2, h / 2); g.fillRect(w / 2, h / 2, w / 2, h / 2);
+    g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 3; g.strokeRect(0, 0, w, h);
+  });
+}
+function wallTexture(base, line) {
+  return canvasTexture(256, 256, (g, w, h) => {
+    g.fillStyle = base; g.fillRect(0, 0, w, h);
+    g.strokeStyle = line; g.lineWidth = 3;
+    g.strokeRect(0, 0, w, h);
+    g.fillStyle = line;
+    for (const [x, y] of [[64, 64], [192, 192]]) { g.beginPath(); g.arc(x, y, 9, 0, Math.PI * 2); g.fill(); }
+  });
+}
+function backTexture() {
+  return canvasTexture(512, 1024, (g, w, h) => {
+    const gr = g.createLinearGradient(0, 0, 0, h);
+    gr.addColorStop(0, '#9b8cff'); gr.addColorStop(.55, '#d9b8ff'); gr.addColorStop(1, '#ffd6e8');
+    g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    const r = rng(7);
+    for (let i = 0; i < 70; i++) {
+      const x = r() * w, y = r() * h * .8, s = 2 + r() * 5;
+      g.fillStyle = `rgba(255,255,255,${.5 + r() * .5})`;
+      star(g, x, y, s);
+    }
+    // 雲
+    g.fillStyle = 'rgba(255,255,255,.85)';
+    for (const [x, y, s] of [[110, 760, 1], [400, 840, 1.3], [260, 930, .9]]) {
+      g.beginPath();
+      g.arc(x, y, 38 * s, 0, Math.PI * 2); g.arc(x + 42 * s, y + 8 * s, 30 * s, 0, Math.PI * 2); g.arc(x - 40 * s, y + 10 * s, 26 * s, 0, Math.PI * 2);
+      g.fill();
+    }
+  });
+}
+function star(g, x, y, s) {
+  g.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? s * .45 : s;
+    g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+  }
+  g.closePath(); g.fill();
+}
+
+// まるっこいキャラクター（オリジナル）
+function makeMaru(color, kind, r) {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: .55 });
+  const body = new THREE.Mesh(new THREE.SphereGeometry(r, 32, 24), mat);
+  body.scale.set(1, .9, .95);
+  body.castShadow = true; body.receiveShadow = true;
+  g.add(body);
+
+  const black = new THREE.MeshStandardMaterial({ color: '#2b2340', roughness: .3 });
+  const white = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+  const cheekMat = new THREE.MeshBasicMaterial({ color: '#ff8fb0', transparent: true, opacity: .75 });
+  for (const sx of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(r * .11, 16, 12), black);
+    eye.position.set(sx * r * .32, r * .12, r * .86);
+    eye.scale.set(1, 1.25, .6);
+    g.add(eye);
+    const hl = new THREE.Mesh(new THREE.SphereGeometry(r * .035, 8, 6), white);
+    hl.position.set(sx * r * .32 + r * .03, r * .17, r * .93);
+    g.add(hl);
+    const cheek = new THREE.Mesh(new THREE.CircleGeometry(r * .1, 16), cheekMat);
+    cheek.position.set(sx * r * .55, -r * .08, r * .79);
+    cheek.lookAt(cheek.position.clone().multiplyScalar(2));
+    g.add(cheek);
+  }
+  const ear = (geo, x, y, z, rz) => {
+    const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.z = rz; m.castShadow = true; g.add(m); return m;
+  };
+  if (kind === 'neko') {
+    const geo = new THREE.ConeGeometry(r * .3, r * .45, 4);
+    ear(geo, -r * .5, r * .82, 0, .45); ear(geo, r * .5, r * .82, 0, -.45);
+  } else if (kind === 'kuma') {
+    const geo = new THREE.SphereGeometry(r * .24, 16, 12);
+    ear(geo, -r * .62, r * .68, 0, 0); ear(geo, r * .62, r * .68, 0, 0);
+  } else if (kind === 'usa') {
+    const geo = new THREE.CapsuleGeometry(r * .13, r * .6, 6, 12);
+    ear(geo, -r * .3, r * 1.15, -r * .05, .12); ear(geo, r * .3, r * 1.15, -r * .05, -.12);
+  } else if (kind === 'tori') {
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(r * .1, r * .22, 12), new THREE.MeshStandardMaterial({ color: '#ff9a3c' }));
+    beak.rotation.x = Math.PI / 2; beak.position.set(0, -r * .02, r * .98); g.add(beak);
+    const tuft = new THREE.Mesh(new THREE.SphereGeometry(r * .14, 12, 8), mat);
+    tuft.position.set(0, r * .93, 0); tuft.scale.set(.6, 1.3, .6); g.add(tuft);
+  }
+  return g;
+}
+
+function makeClaw(s) {
+  const g = new THREE.Group();
+  const metal = new THREE.MeshStandardMaterial({ color: '#d9dce6', metalness: .8, roughness: .3 });
+  const cable = new THREE.Mesh(new THREE.CylinderGeometry(s * .03, s * .03, 1, 8), metal);
+  cable.name = 'cable';
+  g.add(cable);
+  const head = new THREE.Group(); head.name = 'head'; g.add(head);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(s * .22, s * .28, s * .35, 16), new THREE.MeshStandardMaterial({ color: '#ff8fb8', roughness: .4 }));
+  hub.castShadow = true; head.add(hub);
+  for (let i = 0; i < 3; i++) {
+    const arm = new THREE.Group();
+    arm.rotation.y = i * Math.PI * 2 / 3;
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(s * .06, s * .5, s * .06), metal);
+    upper.position.set(0, -s * .2, s * .32); upper.rotation.x = -.6; upper.castShadow = true;
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(s * .06, s * .4, s * .06), metal);
+    lower.position.set(0, -s * .55, s * .38); lower.rotation.x = .45; lower.castShadow = true;
+    arm.add(upper, lower);
+    head.add(arm);
+  }
+  return g;
+}
+
+function build() {
+  if (world) { scene.remove(world); world.traverse(o => { o.geometry?.dispose?.(); }); }
+  prizes.length = 0; bubbles.length = 0;
+  world = new THREE.Group(); scene.add(world);
+
+  const W = window.innerWidth * CM_PER_PX;
+  const H = window.innerHeight * CM_PER_PX;
+  const D = Math.max(W, H) * 0.75 * state.depthScale;
+  box = { W, H, D };
+  const S = Math.min(W, H); // 大きさの基準
+
+  // 部屋（画面の奥に箱がある）
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshStandardMaterial({ map: backTexture(), roughness: 1 }));
+  back.position.set(0, 0, -D); back.receiveShadow = true; world.add(back);
+
+  const tile = S / 4;
+  const ft = floorTexture(); ft.repeat.set(W / tile, D / tile);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ map: ft, roughness: .9 }));
+  floor.rotation.x = -Math.PI / 2; floor.position.set(0, -H / 2, -D / 2); floor.receiveShadow = true; world.add(floor);
+
+  const ct = wallTexture('#fbe9f3', '#f4c6dc'); ct.repeat.set(W / tile, D / tile);
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ map: ct, roughness: 1 }));
+  ceil.rotation.x = Math.PI / 2; ceil.position.set(0, H / 2, -D / 2); world.add(ceil);
+
+  for (const sx of [-1, 1]) {
+    const wt = wallTexture('#efe7ff', '#d5c6fb'); wt.repeat.set(D / tile, H / tile);
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(D, H), new THREE.MeshStandardMaterial({ map: wt, roughness: 1 }));
+    wall.rotation.y = -sx * Math.PI / 2; wall.position.set(sx * W / 2, 0, -D / 2); wall.receiveShadow = true; world.add(wall);
+  }
+
+  // 画面のふち（窓わく）：ここが「ガラス」の位置
+  const frameMat = new THREE.MeshStandardMaterial({ color: '#ff8fb8', roughness: .5 });
+  const fw = S * .035, fd = S * .05;
+  for (const [w, h, x, y] of [[W, fw, 0, H / 2 - fw / 2], [W, fw, 0, -H / 2 + fw / 2], [fw, H, -W / 2 + fw / 2, 0], [fw, H, W / 2 - fw / 2, 0]]) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, fd), frameMat);
+    m.position.set(x, y, -fd / 2); world.add(m);
+  }
+
+  // 床のふちの台（奥行きの手がかり）
+  const stepMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: .6 });
+  const step = new THREE.Mesh(new THREE.BoxGeometry(W, S * .08, S * .25), stepMat);
+  step.position.set(0, -H / 2 + S * .04, -S * .125); step.receiveShadow = true; step.castShadow = true; world.add(step);
+
+  // あかり
+  world.add(new THREE.HemisphereLight('#ffffff', '#b9a6ff', 1.6));
+  const sun = new THREE.DirectionalLight('#ffffff', 2.2);
+  sun.position.set(W * .3, H * 1.6, D * .3);
+  sun.target.position.set(0, -H / 2, -D / 2);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  const sc = sun.shadow.camera; const ext = Math.max(W, H, D);
+  sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = .1; sc.far = ext * 4;
+  sun.shadow.bias = -0.0005;
+  world.add(sun, sun.target);
+
+  // キャラクターをならべる
+  const r = S * .13;
+  const kinds = ['neko', 'kuma', 'usa', 'tori', 'maru'];
+  const rand = rng(42);
+  const placed = [];
+  const floorY = -H / 2;
+  const tries = 400;
+  for (let t = 0; t < tries && placed.length < 14; t++) {
+    const rr = r * (.8 + rand() * .45);
+    const x = (rand() - .5) * (W - rr * 2.2);
+    const z = -D + rr * 1.2 + rand() * (D - rr * 1.2 - S * .3 - rr);
+    if (placed.some(p => Math.hypot(p.x - x, p.z - z) < (p.r + rr) * .95)) continue;
+    placed.push({ x, z, r: rr });
+  }
+  placed.forEach((p, i) => {
+    const kind = kinds[i % kinds.length];
+    const color = PALETTE[(i * 3) % PALETTE.length];
+    const m = makeMaru(color, kind, p.r);
+    const baseY = floorY + p.r * .88;
+    m.position.set(p.x, baseY, p.z);
+    m.rotation.y = (rand() - .5) * .7;
+    m.userData = { baseY, hop: 0, phase: rand() * 6 };
+    world.add(m); prizes.push(m);
+  });
+
+  // 天井のクレーン
+  claw = makeClaw(S * .42);
+  claw.userData = { t: 0 };
+  world.add(claw);
+
+  // 手前にふわふわ飛び出す泡
+  const bubbleMat = new THREE.MeshStandardMaterial({ color: '#ffffff', transparent: true, opacity: .45, roughness: .1, metalness: .1 });
+  const brand = rng(9);
+  for (let i = 0; i < 7; i++) {
+    const b = new THREE.Mesh(new THREE.SphereGeometry(S * (.035 + brand() * .04), 16, 12), bubbleMat);
+    b.userData = { x: (brand() - .5) * W * .5, y: (brand() - .5) * H * .4, speed: .08 + brand() * .08, t: brand(), wob: brand() * 6 };
+    world.add(b); bubbles.push(b);
+  }
+}
+
+// 目の位置から、画面を「窓」にしたゆがんだ透視投影を作る
+function updateCamera() {
+  const { W, H } = box;
+  const e = state.head;
+  const z = Math.max(e.z, 5);
+  const near = 0.5, far = 1000;
+  const k = near / z;
+  camera.position.set(e.x, e.y, z);
+  camera.rotation.set(0, 0, 0);
+  camera.updateMatrixWorld();
+  camera.projectionMatrix.makePerspective((-W / 2 - e.x) * k, (W / 2 - e.x) * k, (H / 2 - e.y) * k, (-H / 2 - e.y) * k, near, far);
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+}
+
+function resize() {
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  build();
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---------------- 動き ----------------
+const clock = new THREE.Clock();
+function animate() {
+  const dt = Math.min(clock.getDelta(), .1);
+  const t = clock.elapsedTime;
+
+  // 顔が見つからない時間が続いたら、正面に戻す
+  if (state.mode === 'camera' && performance.now() - state.lastSeen > 1200) {
+    state.target.set(0, 0, DEFAULT_Z);
+  }
+  state.head.lerp(state.target, 1 - Math.exp(-dt * 18));
+  updateCamera();
+
+  const { W, H, D } = box;
+  const S = Math.min(W, H);
+  for (const p of prizes) {
+    const u = p.userData;
+    if (u.hop > 0) {
+      u.hop = Math.max(0, u.hop - dt * 1.6);
+      const k = 1 - u.hop;
+      p.position.y = u.baseY + Math.sin(k * Math.PI) * S * .35;
+      p.rotation.y += dt * 9 * u.hop;
+    } else {
+      p.position.y = u.baseY + Math.sin(t * 2 + u.phase) * S * .006;
+    }
+  }
+
+  if (claw) {
+    const ct = t * .35;
+    const cx = Math.sin(ct) * (W / 2 - S * .3);
+    const cz = -D * .55 + Math.sin(ct * .7 + 1) * Math.min(D * .2, D * .45 - S * .3);
+    const dip = Math.max(0, Math.sin(ct * .9)) ** 6 * H * .3;
+    const topY = H / 2;
+    const headY = topY - H * .18 - dip;
+    claw.position.set(cx, 0, cz);
+    const cable = claw.getObjectByName('cable');
+    const len = topY - headY;
+    cable.scale.y = len; cable.position.y = topY - len / 2;
+    const head = claw.getObjectByName('head');
+    head.position.y = headY;
+    head.rotation.z = Math.sin(t * 1.7) * .06;
+    head.rotation.y = t * .3;
+  }
+
+  for (const b of bubbles) {
+    const u = b.userData;
+    u.t += dt * u.speed;
+    if (u.t > 1) u.t -= 1;
+    // 奥から手前へ。最後は画面から少し飛び出す
+    const z = -D * .95 + u.t * (D * .95 + S * .55);
+    b.position.set(u.x + Math.sin(t + u.wob) * S * .08, u.y + Math.cos(t * .8 + u.wob) * S * .08, z);
+    b.material.opacity = .45 * Math.min(1, Math.sin(u.t * Math.PI) * 2.5);
+  }
+
+  renderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+
+// ---------------- タップでぴょん ----------------
+const raycaster = new THREE.Raycaster();
+let down = null;
+canvas.addEventListener('pointerdown', (ev) => { down = { x: ev.clientX, y: ev.clientY }; });
+canvas.addEventListener('pointerup', (ev) => {
+  if (!down || Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 10) { down = null; return; }
+  down = null;
+  const ndc = new THREE.Vector2(ev.clientX / innerWidth * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const hits = raycaster.intersectObjects(prizes, true);
+  if (hits.length) {
+    let o = hits[0].object;
+    while (o && !prizes.includes(o)) o = o.parent;
+    if (o && o.userData.hop === 0) o.userData.hop = 1;
+  }
+});
+
+// ---------------- 指でなぞるモード ----------------
+function setupDrag() {
+  state.mode = 'drag';
+  const move = (ev) => {
+    if (ev.pointerType !== 'mouse' && ev.buttons === 0) return;
+    const nx = ev.clientX / innerWidth - .5, ny = ev.clientY / innerHeight - .5;
+    // 指を動かした方向から箱をのぞく
+    state.target.set(-nx * box.W * 2.2 * state.strength / 1.6, ny * box.H * 1.4 * state.strength / 1.6, DEFAULT_Z);
+  };
+  canvas.addEventListener('pointermove', move);
+  canvas.addEventListener('pointerup', (ev) => { if (ev.pointerType !== 'mouse') state.target.set(0, 0, DEFAULT_Z); });
+  showStatus('', '指でなぞると、のぞく角度が変わります');
+  showHint('画面を指でなぞってみてください');
+}
+
+// ---------------- カメラで顔を追う ----------------
+const video = $('preview');
+let landmarker = null;
+
+async function setupCamera() {
+  showStatus('warn', 'カメラを準備しています…');
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false,
+    });
+  } catch (err) {
+    console.warn(err);
+    showHint('カメラが使えなかったので、指でなぞるモードにしました');
+    setupDrag();
+    return;
+  }
+  video.srcObject = stream;
+  await video.play().catch(() => {});
+
+  showStatus('warn', '顔を見つける仕組みを読み込み中…');
+  try {
+    const { FaceLandmarker, FilesetResolver } = await import(`${MP_URL}/vision_bundle.mjs`);
+    const files = await FilesetResolver.forVisionTasks(`${MP_URL}/wasm`);
+    const opts = (delegate) => ({
+      baseOptions: { modelAssetPath: MODEL_URL, delegate },
+      runningMode: 'VIDEO', numFaces: 1,
+    });
+    try {
+      landmarker = await FaceLandmarker.createFromOptions(files, opts('GPU'));
+    } catch (e) {
+      console.warn('GPU が使えないので CPU で動かします', e);
+      landmarker = await FaceLandmarker.createFromOptions(files, opts('CPU'));
+    }
+  } catch (err) {
+    console.error(err);
+    showStatus('warn', '読み込みに失敗しました。通信を確認してください');
+    showHint('顔の追跡を始められなかったので、指でなぞるモードにしました');
+    setupDrag();
+    return;
+  }
+  state.mode = 'camera';
+  $('recenter').style.display = 'block';
+  showHint('顔を画面の正面に。頭をゆっくり左右に動かしてみてください');
+  trackLoop();
+}
+
+let lastVideoTime = -1;
+let fpsCount = 0, fpsT = performance.now();
+function trackLoop() {
+  if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    const res = landmarker.detectForVideo(video, performance.now());
+    fpsCount++;
+    const lm = res.faceLandmarks && res.faceLandmarks[0];
+    if (lm) onFace(lm);
+    else if (performance.now() - state.lastSeen > 600) showStatus('warn', '顔が見つかりません');
+  }
+  const now = performance.now();
+  if (now - fpsT > 1000) { state.trackFps = fpsCount; fpsCount = 0; fpsT = now; updateDebug(); }
+  requestAnimationFrame(trackLoop);
+}
+
+function onFace(lm) {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  // 黒目の中心（468: 右目, 473: 左目）。無ければ目じりで代用
+  const a = lm[468] || lm[33], b = lm[473] || lm[263];
+  const ipdScale = lm[468] ? 1 : 1.42; // 目じりどうしは黒目より広い
+  const dx = (a.x - b.x) * vw, dy = (a.y - b.y) * vh;
+  const px = Math.hypot(dx, dy) / ipdScale;
+  if (px < 4) return;
+  const f = (Math.max(vw, vh) / 2) / Math.tan(CAM_HFOV_DEG / 2 * Math.PI / 180);
+  const z = IPD_CM * f / px;
+  const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+  // インカメラの映像は、こちらから見ると左右が反対
+  let x = -(mx - .5) * vw * z / f;
+  let y = -(my - .5) * vh * z / f;
+  if (state.flipX) x = -x;
+  if (state.flipY) y = -y;
+  state.raw = { x, y, z };
+  if (!state.center) state.center = { x, y };   // 最初に見えた位置を正面とする
+  const s = state.strength;
+  state.target.set((x - state.center.x) * s, (y - state.center.y) * s, Math.min(Math.max(z, 15), 90));
+  state.lastSeen = performance.now();
+  showStatus('ok', `追跡中 ・ 画面まで約 ${Math.round(z)} cm`);
+}
+
+// ---------------- 画面まわり ----------------
+function showStatus(kind, text) {
+  const el = $('status');
+  el.style.display = text ? 'block' : 'none';
+  el.className = kind;
+  $('statusText').textContent = text;
+}
+let hintTimer = 0;
+function showHint(text) {
+  const el = $('hint');
+  el.textContent = text; el.style.opacity = 1;
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => { el.style.opacity = 0; }, 4500);
+}
+function updateDebug() {
+  const h = state.head;
+  $('debug').textContent =
+    `mode: ${state.mode}  追跡: ${state.trackFps} fps\n` +
+    `目の位置: x ${h.x.toFixed(1)} / y ${h.y.toFixed(1)} / z ${h.z.toFixed(1)} cm\n` +
+    `箱: ${box.W.toFixed(1)} × ${box.H.toFixed(1)} × ${box.D.toFixed(1)} cm`;
+}
+
+function begin(kind) {
+  $('intro').style.display = 'none';
+  $('gear').style.display = 'block';
+  if (kind === 'camera') setupCamera(); else setupDrag();
+}
+$('startCam').addEventListener('click', () => begin('camera'));
+$('startDrag').addEventListener('click', () => begin('drag'));
+$('gear').addEventListener('click', () => { $('panel').classList.toggle('open'); updateDebug(); });
+$('recenter').addEventListener('click', () => {
+  if (state.raw) { state.center = { x: state.raw.x, y: state.raw.y }; showHint('いまの位置を正面にしました'); }
+});
+$('strength').addEventListener('input', (e) => { state.strength = +e.target.value; });
+$('depth').addEventListener('input', (e) => { state.depthScale = +e.target.value; build(); });
+$('showPreview').addEventListener('change', (e) => video.classList.toggle('show', e.target.checked));
+$('flipX').addEventListener('change', (e) => { state.flipX = e.target.checked; state.center = null; });
+$('flipY').addEventListener('change', (e) => { state.flipY = e.target.checked; state.center = null; });
+
+// 試験用（外から目の位置を決める）
+window.__nozoki = { state, setHead: (x, y, z) => { state.target.set(x, y, z); state.head.set(x, y, z); } };
+</script>
+</body>
+</html>
